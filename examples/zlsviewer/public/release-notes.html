@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>zlsviewer Release Notes</title>
+    <link rel="icon" href="/favicon.svg" />
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font: 14px/1.6 system-ui, "Segoe UI", Roboto, sans-serif;
+        background: #0e0e10;
+        color: #d8d8de;
+      }
+
+      .layout {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 48px 24px 96px;
+        display: grid;
+        grid-template-columns: 1fr 220px;
+        gap: 48px;
+        align-items: start;
+      }
+
+      h1 {
+        font-size: 22px;
+        margin: 0 0 40px;
+      }
+
+      h2 {
+        font-size: 17px;
+        border-bottom: 1px solid #29292e;
+        padding-bottom: 8px;
+        margin-top: 48px;
+        scroll-margin-top: 24px;
+      }
+
+      section:first-of-type h2 {
+        margin-top: 0;
+      }
+
+      h2 a.anchor {
+        color: #6b6b74;
+        text-decoration: none;
+        margin-right: 6px;
+      }
+
+      h2 a.anchor:hover {
+        color: #a78bfa;
+      }
+
+      section ul {
+        padding-left: 20px;
+      }
+
+      section > ul {
+        list-style: none;
+        padding-left: 0;
+      }
+
+      section > ul > li > ul {
+        padding-left: 40px;
+      }
+
+      section li {
+        margin: 6px 0;
+      }
+
+      code {
+        background: #1a1a1d;
+        border: 1px solid #29292e;
+        border-radius: 4px;
+        padding: 1px 5px;
+        font-size: 0.9em;
+      }
+
+      .toc {
+        position: sticky;
+        top: 48px;
+        font-size: 12px;
+      }
+
+      .toc-heading {
+        font-weight: 600;
+        color: #d8d8de;
+        margin-bottom: 8px;
+      }
+
+      .toc-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        border-left: 1px solid #29292e;
+      }
+
+      .toc-list li {
+        margin: 0;
+      }
+
+      .toc-list a {
+        display: block;
+        padding: 6px 12px;
+        margin-left: -1px;
+        border-left: 1px solid transparent;
+        color: #9a9aa2;
+        text-decoration: none;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .toc-list a:hover {
+        color: #d8d8de;
+      }
+
+      .toc-list a.active {
+        color: #a78bfa;
+        border-left-color: #a78bfa;
+      }
+
+      @media (max-width: 720px) {
+        .layout {
+          grid-template-columns: 1fr;
+        }
+
+        .toc {
+          position: static;
+          order: -1;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="layout">
+      <main>
+        <h1>zlsviewer Release Notes</h1>
+
+        <section id="v0-1-0">
+          <h2><a class="anchor" href="#v0-1-0">#</a>zlsviewer 0.1.0</h2>
+          <ul>
+            <li>
+              📅 Release Date
+              <ul>
+                <li>11 Sep 2026</li>
+              </ul>
+            </li>
+            <li>
+              ⚠️ Known Issues
+              <ul>
+                <li>It doesn't support accessories.</li>
+                <li>It doesn't support artworks.</li>
+                <li>2D View
+                  <ul>
+                    <li>It doesn't support holes.</li>
+                    <li>It doesn't draw inner lines.</li>
+                    <li>It doesn't draw sewing lines.</li>
+                  </ul>
+                </li>
+                <li>3D View
+                  <ul>
+                    <li>There are gaps between cloth meshes.</li>
+                  </ul>
+                </li>
+              </ul>
+            </li>
+          </ul>
+        </section>
+      </main>
+
+      <nav class="toc">
+        <div class="toc-heading">On this page</div>
+        <ul class="toc-list" id="toc-list"></ul>
+      </nav>
+    </div>
+
+    <script>
+      // Auto-builds the "On this page" nav from every <section id> + <h2> pair in <main>, and
+      // highlights whichever one is currently in view -- so adding a new release only means adding a
+      // new <section> below, nothing here needs updating by hand.
+      const sections = document.querySelectorAll("main section[id]");
+      const tocList = document.getElementById("toc-list");
+      const links = new Map();
+
+      for (const section of sections) {
+        const heading = section.querySelector("h2");
+        if (!heading) continue;
+
+        const li = document.createElement("li");
+        const a = document.createElement("a");
+        a.href = "#" + section.id;
+        a.textContent = heading.textContent.replace(/^#\s*/, "");
+        li.appendChild(a);
+        tocList.appendChild(li);
+        links.set(section.id, a);
+      }
+
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            const link = links.get(entry.target.id);
+            if (!link) continue;
+            link.classList.toggle("active", entry.isIntersecting);
+          }
+        },
+        { rootMargin: "-10% 0px -80% 0px" },
+      );
+      for (const section of sections) {
+        observer.observe(section);
+      }
+    </script>
+  </body>
+</html>
