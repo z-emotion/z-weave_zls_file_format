@@ -1,9 +1,7 @@
 import { readFileSync } from "node:fs";
 
-// Node has no createImageBitmap (browser-only); stub it so zlsLoadTextureImages' real decode path
-// runs end-to-end here too -- this only proves bytes were resolved and handed to the decoder, not
-// that decoding itself works (that still needs a real browser). The stub reports the input byte
-// length as "width" so resolved-vs-missing is still visible in the output.
+// Node has no createImageBitmap. The stub reports the byte length as width, so this checks that
+// textures resolve, not that they decode.
 (globalThis as unknown as { createImageBitmap: (blob: Blob) => Promise<{ width: number; height: number }> }).createImageBitmap = async (blob: Blob) => ({
   width: blob.size,
   height: 1,

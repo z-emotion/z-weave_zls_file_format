@@ -12,10 +12,7 @@ const ZOOM_SCALE_BY = 1.05;
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 50;
 
-// A "1-2-5" progression (0.1cm up to 200cm), the same step sequence graph paper and CAD tools use
-// so the grid always lands on a round number instead of drifting continuously with zoom.
 const GRID_SPACING_STEPS_CM = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200];
-// Roughly how many screen px we want between minor grid lines.
 const GRID_TARGET_SPACING_PX = 60;
 const GRID_LINE_COLOR = "#3f3f46";
 const AXIS_LINE_COLOR = "#71717a";
@@ -37,9 +34,6 @@ interface GridLine {
   strokeWidth: number;
 }
 
-// Picks the smallest step whose on-screen size is at least the target, so spacing gets finer as
-// you zoom in and coarser as you zoom out, always in round-number jumps rather than scaling
-// continuously with zoom.
 function pickGridSpacing(pxPerCm: number): number {
   for (const step of GRID_SPACING_STEPS_CM) {
     if (step * pxPerCm >= GRID_TARGET_SPACING_PX) {
@@ -49,9 +43,6 @@ function pickGridSpacing(pxPerCm: number): number {
   return GRID_SPACING_STEPS_CM[GRID_SPACING_STEPS_CM.length - 1];
 }
 
-// Builds grid lines covering whatever is currently visible (the stage's world-space viewport),
-// spaced by the 1-2-5 progression above. The lines through the origin (x=0, y=0) are styled as
-// axis lines, brighter than the rest of the grid.
 function computeGridLines(view: ViewTransform, width: number, height: number): GridLine[] | null {
   const { scaleX, scaleY, x, y } = view;
   if (!scaleX || !scaleY || width === 0 || height === 0) {
@@ -101,10 +92,6 @@ function computeGridLines(view: ViewTransform, width: number, height: number): G
   return lines;
 }
 
-// Pulls the actual vertices (curve segment endpoints) out of an outline's flat control-point chain
-// -- see ZlsPatternPiece.outlines' doc comment for the array shape: a leading start point, then
-// repeating 6-value groups (ctrl1, ctrl2, end) per segment. Only the start point and each segment's
-// end point are real vertices; the control points in between aren't.
 function extractVertices(outline: number[]): number[] {
   const vertices = [outline[0], outline[1]];
   for (let i = 2; i < outline.length; i += 6) {
@@ -137,9 +124,7 @@ export function PatternView2D({ pieces }: PatternView2DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<Konva.Stage | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  // Mirrors the stage's scale/position into React state so the adaptive grid can recompute on
-  // pan/zoom -- Konva mutates the stage directly for dragging and our own wheel handler, so this
-  // needs an explicit sync rather than falling out of a normal render.
+  // Konva mutates the stage directly on drag/zoom; syncView copies it here for the grid.
   const [view, setView] = useState<ViewTransform>({ scaleX: 1, scaleY: -1, x: 0, y: 0 });
 
   const syncView = useCallback(() => {
@@ -165,10 +150,7 @@ export function PatternView2D({ pieces }: PatternView2DProps) {
     return () => observer.disconnect();
   }, []);
 
-  // Fit the view to the loaded pieces' bounding box (once per load) -- pattern-board coordinates are
-  // Y-up (cm), like everywhere else in this format (FORMAT.md section 12.4); canvas is Y-down, so the
-  // fit scale's Y component is negated rather than flipping every point, otherwise pieces render
-  // upside down.
+  // The board is Y-up and the canvas Y-down, so scaleY is always -scaleX.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || !pieces || size.width === 0 || size.height === 0) {
@@ -206,11 +188,7 @@ export function PatternView2D({ pieces }: PatternView2DProps) {
       return;
     }
 
-    // Y is rendered flipped (stage.scaleY() is always the negative of stage.scaleX() -- see the
-    // fit-view effect above), so the cursor-anchor math needs each axis's own signed scale, not a
-    // shared magnitude -- reusing scaleX's sign for the Y-axis division here previously computed the
-    // wrong world point under the cursor, which made the view drift further off-anchor with every
-    // wheel step (compounding into a visible "break" after a few ticks).
+    // Use each axis's own signed scale: Y is flipped, and sharing one makes zoom drift off the cursor.
     const oldScaleX = stage.scaleX();
     const oldScaleY = stage.scaleY();
     const direction = e.evt.deltaY > 0 ? -1 : 1;
@@ -229,10 +207,7 @@ export function PatternView2D({ pieces }: PatternView2DProps) {
 
   const gridLines = useMemo(() => computeGridLines(view, size.width, size.height), [view, size.width, size.height]);
 
-  // Radius is computed from the current scale (rather than relying on Konva/Canvas's
-  // strokeScaleEnabled trick, which needs a non-degenerate path -- a zero-length "dot" line with a
-  // round cap doesn't actually render in Chromium's canvas backend) so dots stay a constant
-  // on-screen size the same way the grid/outline strokes do.
+  // Not a zero-length round-cap line with strokeScaleEnabled: Chromium doesn't draw those.
   const vertexDots = useMemo(() => {
     if (!pieces) {
       return [];
@@ -254,9 +229,6 @@ export function PatternView2D({ pieces }: PatternView2DProps) {
     return dots;
   }, [pieces, view.scaleX]);
 
-  // Drives the scale-bar overlay: one grid cell's on-screen width (px) and the real-world length
-  // (cm) it represents at the current zoom -- mirrors the grid's own spacing pick so the two always
-  // agree.
   const scaleBar = useMemo(() => {
     const pxPerCm = Math.abs(view.scaleX);
     if (!pxPerCm) {

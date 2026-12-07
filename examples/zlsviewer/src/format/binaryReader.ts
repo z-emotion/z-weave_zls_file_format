@@ -1,6 +1,3 @@
-// A sequential little-endian cursor over an ArrayBuffer, mirroring how every .zls binary blob is
-// actually laid out (FORMAT.md: "every reader is a straight top-to-bottom cursor" -- there is no
-// seek table anywhere in this format).
 export class BinaryReader {
   private view: DataView;
   private cursor = 0;
@@ -51,9 +48,7 @@ export class BinaryReader {
     return v;
   }
 
-  // Safe as a plain JS `number` for every real field this project reads (name lengths, ms-since-year-1
-  // timestamps, array counts) -- all comfortably under 2^53 -- even though the on-disk field is a true
-  // 64-bit integer.
+  // Only for values known to stay under 2^53 (counts, timestamps).
   readInt64AsNumber(): number {
     const v = this.view.getBigInt64(this.cursor, true);
     this.cursor += 8;
@@ -78,9 +73,6 @@ export class BinaryReader {
     return bytes;
   }
 
-  // Raw bytes are written by a plain `std::string` on the C++ side (ZlsBinaryReader::ReadChars) --
-  // decode as UTF-8 rather than Latin-1/ASCII so non-ASCII item names (e.g. Korean) come through
-  // correctly instead of mojibake.
   readUtf8String(byteLength: number): string {
     const bytes = this.readBytes(byteLength);
     return new TextDecoder("utf-8").decode(bytes);

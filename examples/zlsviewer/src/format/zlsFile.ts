@@ -1,6 +1,6 @@
 import { unzipSync } from "fflate";
 
-// FORMAT.md section 1. Either magic is accepted and nothing downstream distinguishes them.
+// spec/1.x/README.md section 1
 const ZW_SIGNATURE = 0xcd5c5e20b69f7ce7n;
 const ZV_SIGNATURE = 0x5af447eab46e9852n;
 
@@ -14,7 +14,7 @@ export async function zlsOpen(file: File): Promise<ZlsFile> {
     throw new Error("File is too small to be a .zls file");
   }
 
-  const signature = new DataView(buffer).getBigUint64(0, false); // big-endian, see FORMAT.md section 1
+  const signature = new DataView(buffer).getBigUint64(0, false);
   if (signature !== ZW_SIGNATURE && signature !== ZV_SIGNATURE) {
     throw new Error("Not a .zls file: signature doesn't match");
   }

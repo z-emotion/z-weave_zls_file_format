@@ -14,7 +14,7 @@ function readUuid(reader: BinaryReader): ZlsUuid {
   return { a, b };
 }
 
-// FORMAT.md section 4: fixed layout, no version gating.
+// spec/1.x/README.md section 4
 export function zlsReadDrapingBoard(file: ZlsFile): ZlsDrapingBoard {
   const bytes = zlsReadEntry(file, "drapingBoard/drapingBoardHeader");
   const reader = new BinaryReader(bytes);

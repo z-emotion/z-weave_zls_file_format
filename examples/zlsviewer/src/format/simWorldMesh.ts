@@ -5,19 +5,12 @@ import type { ZlsFile } from "./zlsFile";
 import { zlsReadEntry } from "./zlsFile";
 import type { ZlsSceneObjects } from "./sceneObjects";
 
-// Ports ZlsSimWorldMesh.cpp's SimWorldReader to TypeScript. Mirrors ZELUS::zsSimWorldReaderCompactBinary
-// (see FORMAT.md section 7 and PLAN.md for the full traced byte layout) closely enough to read what
-// this viewer needs -- draped garment geometry -- and skip the rest without misreading. Every
-// `minor >= N` / `minor <= N` check below mirrors the C++ reader's own version gates exactly; keeping
-// them (rather than hardcoding the one layout this project's own sample files happen to use) matters
-// because a user can drag in a file saved by any Z-Weave version.
+// spec/1.x/README.md section 7. Keep every version gate, even ones no sample uses: users can open
+// files saved by any z-weave version.
 
-const COMPACT_BINARY_SIGNATURE = 0xc0f329c8426a4b6fn; // ZELUS_SERIALIZE_SIGNATURE_FOR_COMPACT
-const SIM_TYPE_DYNAMIC_BIT = 1 << 0; // ZS_SIMULATION_OBJECT_TYPE bitmask -- see FORMAT.md section 7.4
+const COMPACT_BINARY_SIGNATURE = 0xc0f329c8426a4b6fn;
+const SIM_TYPE_DYNAMIC_BIT = 1 << 0;
 
-// Fabric Placer settings (`objects.clothPatterns.<uuid>.patternUV_*`, FORMAT.md section 6) -- turns
-// `uvs` (local pattern-space, not yet a texture coordinate) into an actual texture coordinate,
-// combined with the resolved material's physical tile size (see geometry.ts's transformUvs).
 export interface ZlsUVPlacement {
   posX: number;
   posY: number;
@@ -28,42 +21,30 @@ export interface ZlsUVPlacement {
 
 export interface ZlsClothMesh {
   uuid: ZlsUuid;
-  positions: Float32Array; // xyz triples, draped world-space, cm
-  indices: Int32Array; // triangle list, local vertex ids into `positions`
-  uvs: Float32Array; // uv pairs, parallel to positions -- local pattern-space, see ZlsUVPlacement
+  positions: Float32Array;
+  indices: Int32Array;
+  uvs: Float32Array; // pattern positions in cm, not texture coordinates
   enableCreaseAngle: boolean;
-  materialUuid: ZlsUuid; // null (zlsUuidIsNull) if this pattern has no resolved front material
+  materialUuid: ZlsUuid;
   uvPlacement: ZlsUVPlacement;
 }
 
-// The avatar/mannequin's own posed body mesh -- Z-Weave inserts it into the physics world as a
-// KINEMATIC "cloth" carrying the avatar's own design uuid, so it's decoded from simWorldData by the
-// exact same reader as garment cloth patterns, just filtered the other way (see
-// zlsReadSimWorldMeshes below). Already posed/deformed -- like cloth, this is a static snapshot, not
-// a skeleton+bind-mesh pair.
 export interface ZlsAvatarMesh {
   uuid: ZlsUuid;
-  positions: Float32Array; // xyz triples, already posed
-  indices: Int32Array; // triangle list, 3 per triangle
+  positions: Float32Array;
+  indices: Int32Array;
 
-  // objects.mannequins.<uuid>.meterialColor (Zeta avatars only) -- the flat fallback color used when
-  // this avatar's real body mesh/textures (avatarAsset.ts) can't be resolved. {1,1,1,1} if this
-  // avatar has no such field (e.g. a legacy Mannequin-subtype avatar).
   baseColorFactor: [number, number, number, number];
 
-  // objects.mannequins.<uuid>.assetUuid -- identifies this avatar's shared body asset library
-  // (zlsReadAvatarAsset, avatarAsset.ts), which has the real per-body-part mesh topology/UVs/textures
-  // this struct itself never does. Null (zlsUuidIsNull) if missing.
   assetUuid: ZlsUuid;
 
-  // objects.mannequins.<uuid>.roughness/metallic. 0.5/false if this avatar has no such field.
   roughness: number;
   metallic: boolean;
 }
 
 export interface ZlsSimWorldMeshes {
   cloths: ZlsClothMesh[];
-  avatars: ZlsAvatarMesh[]; // avatars with "Include in Simulation" off are excluded entirely
+  avatars: ZlsAvatarMesh[];
 }
 
 interface QuantizerAxis {
@@ -77,8 +58,7 @@ interface Quantizer3 {
   axis: QuantizerAxis[];
 }
 
-// zsQuantizer3::Dequantize (zsQuantizer.h) -- bit layout/shift amounts and magic numbers ported
-// verbatim from FORMAT.md section 7.6 (Z-Weave's own source has no named constants for these either).
+// spec/1.x/README.md section 7.6
 function dequantize(q: Quantizer3, packed: number): [number, number, number] {
   let qx: number, qy: number, qz: number;
   if (q.bits === 8) {
@@ -113,8 +93,6 @@ interface ClothTopology {
   uvs: Float32Array;
 }
 
-// Mirrors ZlsSimWorldMesh.cpp's SimWorldReader class one-to-one so it stays easy to cross-check
-// against the C++ source (and, transitively, against Zelus/serialize/zsSimWorldReaderCompactBinary.h).
 class SimWorldReader {
   private r: BinaryReader;
   private minor: number;
@@ -194,7 +172,7 @@ class SimWorldReader {
   }
 
   private readOneCloth(): ClothTopology {
-    const simType = this.r.readUint8(); // mSimType
+    const simType = this.r.readUint8();
     this.r.readUint8(); // mEnable
 
     if (this.minor >= 59) {
@@ -213,9 +191,9 @@ class SimWorldReader {
     }
     this.r.readUint8(); // mSelfCollision
 
-    // zsTriMesh mInputMesh
+    // input mesh
     const vertexCount = this.r.readInt32();
-    this.r.skip(vertexCount * 4 * 3); // rest-pose vertices -- draped positions come from zsSimMesh instead
+    this.r.skip(vertexCount * 4 * 3); // rest-pose vertices
 
     const indexCount = this.r.readInt32();
     const indices = new Int32Array(indexCount);
@@ -224,7 +202,7 @@ class SimWorldReader {
     }
 
     const uvCount = this.r.readInt32();
-    const uvs = new Float32Array(uvCount * 2); // not a texture coordinate yet (FORMAT.md 7.5) -- see ZlsUVPlacement
+    const uvs = new Float32Array(uvCount * 2);
     for (let i = 0; i < uvCount * 2; i++) {
       uvs[i] = this.r.readFloat32();
     }
@@ -271,7 +249,7 @@ class SimWorldReader {
       const firstVertexIndex = this.r.readInt32();
       const countVertices = this.r.readInt32();
       if (this.minor <= 56) {
-        this.r.skip(4 * 4); // legacy firstEdgeIndex/countEdges/firstTriangleIndex/countTriangles
+        this.r.skip(4 * 4); // legacy[4]
       }
       infos.push({ firstVertexIndex, countVertices });
     }
@@ -281,15 +259,15 @@ class SimWorldReader {
   private readQuantizerAxis(): QuantizerAxis {
     const bits = this.r.readUint8();
     const min = this.r.readFloat32();
-    this.r.readFloat32(); // size -- writer-only
-    this.r.readFloat32(); // multQuant -- writer-only
+    this.r.readFloat32(); // size
+    this.r.readFloat32(); // multQuant
     const multDequant = this.r.readFloat32();
     return { bits, min, multDequant };
   }
 
   private readQuantizer3(): Quantizer3 {
     const bits = this.r.readUint8();
-    const arraySize = this.r.readInt64AsNumber(); // zsULong size-prefix, always 3 in practice
+    const arraySize = this.r.readInt64AsNumber(); // axisCount
     const axis: QuantizerAxis[] = [];
     for (let i = 0; i < arraySize && i < 3; i++) {
       axis.push(this.readQuantizerAxis());
@@ -297,8 +275,6 @@ class SimWorldReader {
     return { bits, axis };
   }
 
-  // Decodes the quantized global vertex positions for every cloth, returning a flat array indexed
-  // exactly as `meshInfos`' firstVertexIndex/countVertices ranges describe.
   readQuantizedPositions(meshInfos: MeshInfoInCloth[]): Float32Array {
     let totalVertices = 0;
     for (const info of meshInfos) {
@@ -312,9 +288,7 @@ class SimWorldReader {
       const packedCount = this.r.readInt32();
       const n = Math.min(info.countVertices, packedCount);
 
-      // Read every packed value (even beyond `n`) to keep the cursor correctly positioned for the
-      // next mesh info's own quantizer block -- mirrors ZlsSimWorldMesh.cpp's ReadUInt32Array, which
-      // always reads the full declared count.
+      // Read all packedCount values, even past `n`, to keep the cursor in place.
       for (let vi = 0; vi < packedCount; vi++) {
         const packed = this.r.readUint32();
         if (vi < n) {
@@ -368,12 +342,6 @@ function readClothPatternFlags(sceneObjects: ZlsSceneObjects): Map<string, Cloth
   return flags;
 }
 
-// Per-avatar design-time data that isn't part of simWorldData at all -- the GUI's own "include
-// avatar in simulation" toggle and, for Zeta avatars, its flat fallback color/asset reference. Lives
-// in scene.zls under objects.mannequins.<uuid>, keyed by the same uuid Z-Weave stamps onto that
-// avatar's posed body mesh in simWorldData -- this is also the actual discriminator for "is this
-// non-DYNAMIC cloth entry the avatar" (simType alone can't tell it apart from zipper hardware or an
-// accessory mesh).
 interface AvatarFlags {
   joinInSimulation: boolean;
   baseColorFactor: [number, number, number, number];
@@ -405,20 +373,17 @@ function readAvatarFlags(sceneObjects: ZlsSceneObjects): Map<string, AvatarFlags
   return flags;
 }
 
-// Reads drapingBoard/<drapingItemUuid>/simWorldData and decodes every cloth pattern's and avatar's
-// simulated mesh -- only as far as the cloth topology and the global simulated vertex positions;
-// everything after that (springs, sewing, collision contacts, frame/time) is never reached.
 export function zlsReadSimWorldMeshes(file: ZlsFile, drapingItemUuid: ZlsUuid, sceneObjects: ZlsSceneObjects): ZlsSimWorldMeshes {
   const entryPath = `drapingBoard/${zlsUuidKey(drapingItemUuid)}/simWorldData`;
   const bytes = zlsReadEntry(file, entryPath);
   const r = new BinaryReader(bytes);
 
-  r.readInt32(); // ztBinaryWriter::From's own blob length prefix
+  r.readInt32(); // blobLength
 
-  r.readInt32(); // ZelusVersion.major
-  const minor = r.readInt32(); // ZelusVersion.minor
-  r.readInt32(); // ZelusVersion.build
-  r.skip(4 * 6); // ZelusCommonVersion + ZelusSerializeVersion (identical, unused)
+  r.readInt32(); // simVersion.major
+  const minor = r.readInt32();
+  r.readInt32(); // simVersion.build
+  r.skip(4 * 6); // simVersion2, simVersion3
 
   const signature = r.readBigUint64();
   if (signature !== COMPACT_BINARY_SIGNATURE) {
@@ -442,10 +407,7 @@ export function zlsReadSimWorldMeshes(file: ZlsFile, drapingItemUuid: ZlsUuid, s
   if (minor >= 67) {
     meshInfos = reader.readMeshInfoClothes();
     globalPositions = reader.readQuantizedPositions(meshInfos);
-    // Velocities/frictions/masses/etc follow, not read -- everything needed is already decoded.
   } else {
-    // Pre-67: plain non-quantized positions, no meshInfoClothes array at all -- vertex ranges are
-    // derived directly from each cloth's own vertexCount, in cloth order.
     let total = 0;
     for (const cloth of clothes) {
       total += cloth.vertexCount;
@@ -487,7 +449,6 @@ export function zlsReadSimWorldMeshes(file: ZlsFile, drapingItemUuid: ZlsUuid, s
     const positions = globalPositions.subarray(info.firstVertexIndex * 3, (info.firstVertexIndex + info.countVertices) * 3);
 
     if ((cloth.simType & SIM_TYPE_DYNAMIC_BIT) !== 0) {
-      // A simulated garment panel candidate.
       const flags = patternFlags.get(zlsUuidKey(cloth.uuid)) ?? { joinInSimulation: true, enableCreaseAngle: false, materialUuid: ZLS_NULL_UUID, uvPlacement: DEFAULT_UV_PLACEMENT };
       if (!flags.joinInSimulation) {
         continue;
@@ -505,10 +466,7 @@ export function zlsReadSimWorldMeshes(file: ZlsFile, drapingItemUuid: ZlsUuid, s
       continue;
     }
 
-    // Not DYNAMIC: only recognized as the avatar's own posed body mesh if its uuid appears in
-    // scene.zls's objects.mannequins map (see readAvatarFlags' doc comment for why simType alone
-    // isn't a reliable enough discriminator). Anything else non-DYNAMIC (zipper hardware, accessory
-    // meshes under their own uuid, ...) is silently skipped -- not needed for this viewer.
+    // simType can't tell the avatar from zippers or accessories; only the mannequins map can.
     const avatarFlag = avatarFlags.get(zlsUuidKey(cloth.uuid));
     if (!avatarFlag || !avatarFlag.joinInSimulation) {
       continue;

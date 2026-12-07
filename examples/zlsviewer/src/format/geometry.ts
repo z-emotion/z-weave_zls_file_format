@@ -1,19 +1,12 @@
 import type { ZlsUVPlacement } from "./simWorldMesh";
 
-// Ports FORMAT.md section 11/12.1/12.2's UV-transform and normal-generation formulas exactly, so
-// this viewer's 3D rendering matches Z-Weave's own glTF export rather than just "a" valid
-// interpretation of the mesh.
-
 export interface SplitMesh {
   positions: Float32Array;
   indices: Int32Array;
   uvs: Float32Array;
 }
 
-// "Enable Crease Angle" on a pattern doesn't do angle-threshold blending at all by the time it
-// reaches export -- its only lasting effect is splitting every triangle into 3 unshared corners,
-// which then makes the plain area-weighted normal formula below trivially collapse into each
-// triangle's own flat face normal. See FORMAT.md section 12.2.
+// spec/1.x/README.md section 12.2
 export function splitTrianglesForCreaseAngle(positions: Float32Array, indices: Int32Array, uvs: Float32Array): SplitMesh {
   const triCount = indices.length / 3;
   const splitPositions = new Float32Array(triCount * 3 * 3);
@@ -35,9 +28,7 @@ export function splitTrianglesForCreaseAngle(positions: Float32Array, indices: I
   return { positions: splitPositions, indices: splitIndices, uvs: splitUvs };
 }
 
-// Turns a cloth pattern's local pattern-space `uvs` (ZlsClothMesh.uvs) into an actual texture
-// coordinate, using that pattern's own Fabric Placer settings and the resolved material's physical
-// tile size. FORMAT.md section 11 -- verified to ~1e-7 residual against two real Z-Weave references.
+// spec/1.x/README.md section 11
 export function transformUvs(uvs: Float32Array, placement: ZlsUVPlacement, materialWidth: number, materialHeight: number): Float32Array {
   const angleRad = (placement.angleDegrees * Math.PI) / 180;
   const ca = Math.cos(angleRad);
@@ -60,18 +51,8 @@ export interface FilteredSubmeshIndices {
   texcoordIndices: Int32Array;
 }
 
-// Ports ZlsGltfExport.cpp's KeepLargestConnectedComponent. The face submesh's own topology has, in
-// every real sample checked (both body-type libraries), exactly one large connected component (the
-// actual face skin: forehead/cheeks/nose/mouth/chin) plus a couple of small, fully disconnected
-// islands sitting almost exactly on top of the separate eyeball meshes -- Z-Weave's own eyelid
-// patches, modeled in a near-closed position by default, with no bone/blend data recoverable from a
-// .zls file to open them (the same category of gap as the eye components this viewer already skips
-// entirely, see avatarAsset.ts's doc comment).
-//
-// Keeps only the triangle corners belonging to the largest connected component (by shared point
-// index) -- this works because the face skin proper is one single connected mesh and the eyelid
-// patches are topologically disconnected from it, not because of any distance/position heuristic.
-// Only call this for the face submesh -- body/leg/arm submeshes have no such quirk to work around.
+// For the face submesh only: it has small disconnected eyelid islands, modeled closed, that cover
+// the eyes. The .zls has no data to open them, so drop them.
 export function keepLargestConnectedComponent(pointIndices: Int32Array, texcoordIndices: Int32Array): FilteredSubmeshIndices {
   const parent = new Map<number, number>();
 
@@ -132,25 +113,15 @@ export function keepLargestConnectedComponent(pointIndices: Int32Array, texcoord
   return { pointIndices: new Int32Array(outPoints), texcoordIndices: new Int32Array(outTexcoords) };
 }
 
-// A rigid rotation+translation, row-major 3x3 rotation (9 entries) + xyz translation.
+// rotation: row-major 3x3
 export interface RigidTransform {
   rotation: number[];
   translation: number[];
 }
 
-// Ports ZlsGltfExport.cpp's FitRigidTransform: Horn's closed-form absolute-orientation method (Horn,
-// "Closed-form solution of absolute orientation using unit quaternions", 1987), found by power
-// iteration on a positive-shifted copy of Horn's 4x4 symmetric matrix -- the shift (a Gershgorin-
-// circle bound) is needed because the unshifted matrix always has trace 0, so plain power iteration
-// could converge to its most-negative eigenvalue instead of the most-positive one this method needs.
-// Finds the best-fit rigid rotation+translation mapping `restPoints` onto `posedPoints` (equal-length
-// parallel xyz-triple arrays) in a least-squares sense. Returns null if there aren't enough paired
-// points to fit (mirrors RigidTransform::valid).
-//
-// Used to approximate the avatar's head-region rigid transform for eye components (eyeball/cornea/
-// pupil/eyelashes) -- see avatarAsset.ts's ZlsAvatarRigidPart doc comment for why an approximation is
-// needed at all (Z-Weave's own exact per-eye matrix depends on live gaze-target state that's never
-// serialized into a .zls file).
+// Horn's closed-form absolute orientation (https://doi.org/10.1364/JOSAA.4.000629). The largest
+// eigenvector is found by power iteration on the 4x4 matrix shifted by a Gershgorin bound: the
+// unshifted matrix has trace 0, so plain power iteration can converge to the most negative one.
 export function fitRigidTransform(restPoints: Float32Array, posedPoints: Float32Array): RigidTransform | null {
   const n = restPoints.length / 3;
   if (n === 0 || posedPoints.length !== restPoints.length) {
@@ -170,7 +141,6 @@ export function fitRigidTransform(restPoints: Float32Array, posedPoints: Float32
     posedCentroid[c] /= n;
   }
 
-  // Cross-covariance matrix s[a][b] = sum (rest_a - restCentroid_a) * (posed_b - posedCentroid_b).
   const s = [
     [0, 0, 0],
     [0, 0, 0],
@@ -190,7 +160,6 @@ export function fitRigidTransform(restPoints: Float32Array, posedPoints: Float32
     }
   }
 
-  // Horn's 4x4 symmetric matrix built from s's elements.
   const n4 = [
     [0, 0, 0, 0],
     [0, 0, 0, 0],
@@ -282,12 +251,6 @@ export function applyRigidTransform(xf: RigidTransform, points: Float32Array): F
   return out;
 }
 
-// Ports ZlsGltfExport.cpp's FitHeadTransform: fits the head-region rigid transform (see
-// fitRigidTransform) from the body's own "face" submesh -- its point indices (deduplicated, since a
-// submesh's pointIndices has one entry per triangle corner and so references the same point many
-// times), paired between `bodyRestPositions` (mesh.zmesh's own rest pose,
-// ZlsAvatarAsset.bodyRestPositions) and `avatarPosedPositions` (simWorldData's already-posed
-// positions, ZlsAvatarMesh.positions) -- both in the same point-index space.
 export function fitHeadTransform(facePointIndices: Int32Array, bodyRestPositions: Float32Array, avatarPosedPositions: Float32Array): RigidTransform | null {
   const uniqueIndices = Array.from(new Set(facePointIndices)).sort((a, b) => a - b);
 
@@ -315,13 +278,7 @@ export interface DedupedMesh {
   indices: Int32Array;
 }
 
-// Ports ZlsGltfExport.cpp's BuildDedupedMesh: collapses a submesh's (pointIndex, texcoordIndex)
-// triangle-corner pairs (glTF-style indexed UVs -- a uv seam duplicates a texcoord for the same
-// position, so the two arrays aren't parallel to each other) into a compact vertex list, position
-// sourced from `positions` at pointIndex and uv from `texcoords` at texcoordIndex. Returns null if
-// any index is out of bounds -- meaning the source mesh's point order didn't actually line up with
-// `positions`' own (e.g. an avatar's mesh.zmesh vs. its simWorldData positions) -- so the caller can
-// fall back to an untextured mesh instead of building a corrupt one.
+// Returns null if an index is out of range, i.e. the mesh's point order doesn't match `positions`.
 export function buildDedupedMesh(pointIndices: Int32Array, texcoordIndices: Int32Array, texcoords: Float32Array, positions: Float32Array): DedupedMesh | null {
   const vertexCount = positions.length / 3;
   const texcoordCount = texcoords.length / 2;
@@ -338,8 +295,7 @@ export function buildDedupedMesh(pointIndices: Int32Array, texcoordIndices: Int3
       return null;
     }
 
-    // Pack both indices into one numeric key (safe well under Number.MAX_SAFE_INTEGER for any real
-    // vertex/texcoord count) rather than a string key, to keep this reasonably fast on a full body mesh.
+    // Assumes texcoordIdx < 2^20.
     const key = pointIdx * 0x100000 + texcoordIdx;
     let localIdx = vertexCache.get(key);
     if (localIdx === undefined) {
@@ -354,9 +310,7 @@ export function buildDedupedMesh(pointIndices: Int32Array, texcoordIndices: Int3
   return { positions: new Float32Array(outPositions), uvs: new Float32Array(outUvs), indices: outIndices };
 }
 
-// Plain area-weighted per-vertex normals: accumulate each triangle's unnormalized face
-// cross-product onto its 3 vertices, normalize at the end. The only formula that reaches a real
-// Z-Weave glTF export (FORMAT.md section 12.1) -- no angle-weighting.
+// spec/1.x/README.md section 12.1
 export function computeNormals(positions: Float32Array, indices: Int32Array): Float32Array {
   const vertexCount = positions.length / 3;
   const normals = new Float32Array(vertexCount * 3);

@@ -49,7 +49,7 @@ body {
 }
 
 .title-bar {
-  position: relative; /* anchors .title-bar-version to the right without disturbing the centered filename */
+  position: relative;
   flex: 0 0 auto;
   height: 28px;
   display: flex;
@@ -60,9 +60,7 @@ body {
   background: #1a1a1d;
   border-bottom: 1px solid #29292e;
   padding: 0 12px;
-  /* No overflow:hidden here -- that used to also clip .menu-dropdown, which renders below this
-     row's own 28px box (position:absolute; top:100%) and needs to escape it. Truncation moved to
-     .title-bar-filename below, which is the only part that actually needs it. */
+  /* No overflow:hidden: it would clip .menu-dropdown. */
 }
 
 .title-bar-filename {
@@ -114,9 +112,7 @@ body {
 }
 
 .menu-dropdown {
-  /* left/top set inline in MenuBar.tsx, from the open button's own getBoundingClientRect() -- this
-     is portaled into document.body (see MenuBar.tsx's own doc comment), so position:fixed +
-     viewport coordinates replace what would otherwise be position:absolute anchored to .menu. */
+  /* Portaled to document.body; left/top are set inline in MenuBar.tsx. */
   position: fixed;
   margin-top: 4px;
   min-width: 140px;
@@ -301,14 +297,10 @@ body {
   padding: 6px;
 }
 
-/* Shown until the first file is opened -- guidance for a first-time user, gone the moment fileName
-   is set (drag-drop or the Open File button, both go through the same openFile). Doesn't block drag
-   events: DropOverlay's own listeners sit on an ancestor, so bubbling still reaches them even though
-   this sits on top of the panes visually. */
 .empty-state-overlay {
   position: fixed;
   inset: 0;
-  top: 28px; /* below the title bar */
+  top: 28px;
   background: rgba(14, 14, 16, 0.55);
   display: flex;
   flex-direction: column;
@@ -338,8 +330,6 @@ body {
   color: #fff;
 }
 
-/* Covers the whole app while a draping item loads -- textures are decoded up front, so this blocks
-   interaction until the scene is complete rather than letting a half-textured garment render. */
 .loading-overlay {
   position: fixed;
   inset: 0;
@@ -353,8 +343,6 @@ body {
   cursor: progress;
 }
 
-/* Shows the real-world length one adaptive grid cell represents (PatternView2D) -- a line with
-   end ticks sized to the grid's current on-screen spacing, plus its cm label. */
 .pattern-scale-bar {
   position: absolute;
   left: 12px;
@@ -411,7 +399,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 400; /* above .menu-dropdown (300) -- opening About always closes the menu first, but stay safely on top regardless */
+  z-index: 400; /* above .menu-dropdown */
 }
 
 .about-dialog {

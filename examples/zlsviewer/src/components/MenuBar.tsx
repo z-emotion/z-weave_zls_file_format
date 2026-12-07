@@ -5,7 +5,7 @@ export interface MenuBarItem {
   label: string;
   onClick: () => void;
   disabled?: boolean;
-  shortcut?: string; // display only, e.g. "Ctrl+O" -- the actual key handling lives wherever onClick's action does
+  shortcut?: string; // display only
 }
 
 export interface MenuBarMenu {
@@ -17,18 +17,7 @@ interface MenuBarProps {
   menus: MenuBarMenu[];
 }
 
-// A minimal desktop-app-style menu bar: click a top-level label to open its dropdown, click
-// elsewhere or press Escape to close it. Deliberately generic over `menus` (not hardcoded to File)
-// so the planned Window/Help menus are just more entries here, not a rewrite.
-//
-// The dropdown itself is rendered via a portal into document.body, positioned in viewport
-// coordinates from the open button's own getBoundingClientRect() -- NOT as a CSS-absolute child
-// nested under the button, like a first attempt at this did. That nested version rendered inside
-// .title-bar, which needs its own overflow:hidden for the filename's ellipsis truncation; any
-// ordinary ancestor with overflow:hidden (or a clipped/contained stacking context) clips an
-// absolutely-positioned descendant right along with everything else, no matter how high its
-// z-index is -- z-index only orders what's already visible, it can't un-clip something. Portaling
-// out to document.body sidesteps that whole class of bug instead of chasing it ancestor by ancestor.
+// The dropdown is portaled to document.body so no ancestor's overflow can clip it.
 export function MenuBar({ menus }: MenuBarProps) {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const [dropdownPos, setDropdownPos] = useState<{ left: number; top: number } | null>(null);
@@ -42,9 +31,7 @@ export function MenuBar({ menus }: MenuBarProps) {
 
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
-      // The dropdown lives in a portal outside rootRef's own DOM subtree, so both need checking --
-      // otherwise every click inside the dropdown (including on a menu item) would register as
-      // "outside" and close the menu before its own onClick ever runs.
+      // The portaled dropdown is outside rootRef.
       if (rootRef.current?.contains(target) || dropdownRef.current?.contains(target)) {
         return;
       }

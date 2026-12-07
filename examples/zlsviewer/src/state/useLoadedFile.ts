@@ -41,16 +41,12 @@ export interface LoadedFileActions {
   closeFile: () => void;
 }
 
-// Shared by both loadItem (an explicit card click) and openFile's own auto-load of the active item
-// -- kept a plain function taking `file` explicitly, rather than a hook closing over `zlsFile` state,
-// because openFile needs to load an item using the just-opened file within the same synchronous
-// try block, before the `setZlsFile` state update it just queued has actually landed.
+// Takes `file` explicitly: openFile calls this before its setZlsFile update has landed.
 async function readDrapingItemScene(file: ZlsFile, uuid: ZlsUuid): Promise<LoadedDrapingItemScene> {
   const sceneObjects = zlsReadSceneObjects(file, uuid);
   const { cloths, avatars: avatarMeshes } = zlsReadSimWorldMeshes(file, uuid, sceneObjects);
   const patternPieces = zlsReadPatternPieces(sceneObjects);
 
-  // Pure JSON lookups (colors and fabric tile sizes) -- no image data is touched here.
   const materials = new Map<string, ZlsMaterial>();
   for (const cloth of cloths) {
     if (zlsUuidIsNull(cloth.materialUuid)) {
@@ -62,9 +58,6 @@ async function readDrapingItemScene(file: ZlsFile, uuid: ZlsUuid): Promise<Loade
     }
   }
 
-  // Every texture is extracted and decoded before this resolves, so a scene handed to the renderer
-  // is always complete. Callers keep the UI blocked until then (isLoadingFile/isLoadingItem) rather
-  // than showing a half-textured garment and filling it in afterward.
   const textures = await zlsLoadTextureImages(file, materials);
   const avatars = await zlsLoadAvatarMeshes(file, avatarMeshes);
 
@@ -94,8 +87,6 @@ export function useLoadedFile(): LoadedFileState & LoadedFileActions {
       setFileName(file.name);
       setItems(listedItems);
 
-      // Mirrors Z-Weave's own app: whichever item drapingBoardHeader marks active
-      // (ZlsDrapingItemInfo.isActive) is the one a user would see first there too.
       const activeItem = listedItems.find((item) => item.isActive);
       if (activeItem) {
         setSelectedItemKey(zlsUuidKey(activeItem.uuid));
@@ -137,8 +128,6 @@ export function useLoadedFile(): LoadedFileState & LoadedFileActions {
     [zlsFile],
   );
 
-  // Back to the exact pre-openFile state -- no explicit resource to release on ZlsFile itself (a
-  // plain in-memory zip reader over an ArrayBuffer), so this is just resetting React state.
   const closeFile = useCallback(() => {
     setZlsFile(null);
     setFileName(null);

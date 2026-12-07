@@ -53,8 +53,6 @@ async function main() {
       console.log(`  piece "${piece.name}": ${piece.outlines.length} outline(s), first outline points: ${piece.outlines[0]?.length}`);
     }
 
-    // Bounding box sanity check on the first cloth (garment coords should be plausible cm, roughly
-    // within a few hundred cm).
     if (cloths.length > 0) {
       const p = cloths[0].positions;
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;

@@ -2,25 +2,14 @@ import { ZLS_NULL_UUID, zlsUuidFromJson } from "./uuid";
 import type { ZlsUuid } from "./uuid";
 import type { ZlsSceneObjects } from "./sceneObjects";
 
-// `objects.materials.<uuid>` (FORMAT.md section 6).
+// `objects.materials.<uuid>` (spec/1.x/README.md section 6.2).
 export interface ZlsMaterial {
   baseColorFactor: [number, number, number];
-  // objects.materials.<uuid>.alpha -- a designer-set opacity slider, independent of any texture.
-  // Ports ZlsMaterial.h's own `alpha` field exactly: sourced from this scalar (Z-Weave's own
-  // zwGltfExporterImpl.cpp `materialData->alpha`), NOT basecolor's own 4th/w component (present in
-  // scene.zls but never read by Z-Weave's own exporter either). 1.0 (fully opaque) if missing. Below
-  // 1.0 alone is enough to make this material translucent, regardless of what any texture looks like
-  // -- see Viewport3D.tsx's transparency check, which mirrors ZlsGltfExport.cpp's CreateMaterial.
+  // From `alpha`, not basecolor[3], which z-weave ignores.
   alpha: number;
-  width: number; // fabric physical tile width, cm -- feeds transformUvs
+  width: number; // cm
   height: number;
-  // objects.materials.<uuid>.textures.assetUuid -- null (zlsUuidIsNull) if this material has no
-  // texture. No basecolor/normal *path* here anymore: scene.zls's own cached copies of those
-  // (objects.materials.<uuid>.textures.basecolor/normal) were found to sometimes drift out of sync
-  // with where a fabric bundle actually lives and how it's laid out internally (see
-  // textureAsset.ts's readBundleManifests). zlsLoadTextureImages resolves entirely from this uuid
-  // instead, via each candidate bundle's own asset.json + <name>.u3m -- so those cached paths would
-  // just be dead weight here.
+  // Textures are resolved from this uuid only: the texture paths cached in scene.zls can be stale.
   textureAssetUuid: ZlsUuid;
 }
 
@@ -39,8 +28,6 @@ export function zlsReadMaterial(sceneObjects: ZlsSceneObjects, materialUuid: Zls
     return DEFAULT_MATERIAL;
   }
 
-  // Only rgb -- basecolor's own 4th (alpha) component is intentionally not read, see
-  // ZlsMaterial.alpha's own doc comment.
   const basecolor = Array.isArray(data.basecolor) && data.basecolor.length === 4 ? (data.basecolor as number[]) : null;
   const textures = (data.textures ?? {}) as Record<string, unknown>;
   const assetUuid = typeof textures.assetUuid === "string" ? textures.assetUuid : "";

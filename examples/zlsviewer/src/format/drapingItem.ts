@@ -6,8 +6,6 @@ import { zlsHasEntry, zlsReadEntry } from "./zlsFile";
 import { zlsReadDrapingBoard } from "./drapingBoard";
 import { zlsReadSceneVersion } from "./sceneObjects";
 
-// Milliseconds between 0001-01-01 (ztDateTime's epoch) and 1970-01-01 (Unix epoch) -- see
-// ZlsDraping.cpp's kZtDateTimeToUnixEpochOffsetMs.
 const ZT_DATETIME_TO_UNIX_EPOCH_OFFSET_MS = 62135596800000;
 
 export interface ZlsDrapingItemHeader {
@@ -43,9 +41,8 @@ interface ImageMagicMatch {
   extension: "png" | "jpg";
 }
 
-// Finds the first embedded JPEG (FF D8 FF) or PNG (89 50 4E 47) signature at or after `from` --
-// mirrors ZlsDraping.cpp's FindImageMagic exactly (see spec section 5 on why fields between frameNo
-// and the image aren't parsed at fixed offsets).
+// Fields between frameNo and the image vary by version, so scan for the image instead.
+// See spec/1.x/README.md section 5.
 function findImageMagic(bytes: Uint8Array, from: number): ImageMagicMatch | null {
   for (let i = from; i + 4 <= bytes.length; i++) {
     if (bytes[i] === 0x89 && bytes[i + 1] === 0x50 && bytes[i + 2] === 0x4e && bytes[i + 3] === 0x47) {
@@ -107,8 +104,7 @@ export function zlsListDrapingItems(file: ZlsFile): ZlsDrapingItemInfo[] {
   }));
 }
 
-// Object URL for a draping item's thumbnail (or null if it has no embedded image) -- caller owns
-// the URL and should revoke it (URL.revokeObjectURL) when no longer needed.
+/** The caller must revoke the returned URL. */
 export function zlsDrapingItemThumbnailUrl(header: ZlsDrapingItemHeader): string | null {
   if (!header.imageData || !header.imageExtension) {
     return null;
