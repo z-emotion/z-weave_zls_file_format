@@ -18,12 +18,14 @@ The `.zls` file format written by z-weave.
 - [3. history.json](#s3)
 - [4. drapingBoardHeader](#s4)
 - [5. drapingItemHeader](#s5)
+  - [5.1 initState](#s5.1)
 - [6. scene.zls](#s6)
   - [6.1 clothPatterns](#s6.1)
   - [6.2 materials](#s6.2)
   - [6.3 mannequins](#s6.3)
   - [6.4 2D pattern geometry](#s6.4)
   - [6.5 Design objects](#s6.5)
+  - [6.6 Simulation settings and other maps](#s6.6)
 - [7. simWorldData](#s7)
   - [7.1 Fixed descriptors](#s7.1)
   - [7.2 Cloth array](#s7.2)
@@ -100,7 +102,7 @@ Unless stated otherwise, binary records are written field by field with **no pad
 | `vec2` | 8 | `float x, y` |
 | `vec3` | 12 | `float x, y, z` |
 | `Version` | 12 | `int32 major, minor, build` |
-| `Uuid` | 16 | `int64 a, b` — see [section 2](#s2) |
+| `Uuid` | 16 | `uint64 a, b` — see [section 2](#s2) |
 
 Layouts are written in a C-like pseudo-syntax. `T name[count]` is `count` consecutive values of type `T`. A comment such as `// if simVersion >= 1.59` means the field is present only when the condition is true.
 
@@ -170,7 +172,7 @@ z-weave writes the archive with the Store method (no compression), but a reader 
 | `drapingBoard/<a>_<b>/drapingItemHeader` | [5](#s5) | Per item: name, date, thumbnail |
 | `drapingBoard/<a>_<b>/scene.zls` | [6](#s6) | Per item: design data (JSON) |
 | `drapingBoard/<a>_<b>/simWorldData` | [7](#s7) | Per item: simulated geometry |
-| `drapingBoard/<a>_<b>/initState` | — | *unknown* |
+| `drapingBoard/<a>_<b>/initState` | [5.1](#s5.1) | Per item: mesh cache |
 | `drapingBoard/<a>_<b>/grading.json` | — | *unknown* |
 | `fabric_custom/<name>`<br>`fabric_preset/<name>` | [8](#s8) | Nested ZIP. Present only if a material references it. |
 | `advance_avatar_custom/<a>_<b>` | [9](#s9) | Nested ZIP. Present only if a Zeta avatar is referenced. |
@@ -180,7 +182,7 @@ z-weave writes the archive with the Store method (no compression), but a reader 
 | `accessories/…`<br>`accessories_custom/…`<br>`accessories_infile/…` | [8.1](#s8.1) | Nested ZIP. Buttons, zipper parts, logos, stitches. |
 | `grading.json` | — | *unknown* |
 | `colorway.json`, `colorway/…` | — | *unknown* |
-| `preview.png` | — | *unknown*. Not in every file. |
+| `preview.png` | — | PNG thumbnail: the same bytes as the auto item's `imageData` ([section 5](#s5)). In every sample from version 1.74 (14 of 38). |
 
 `<a>_<b>` is a UUID in path form ([section 2](#s2)). One `drapingBoard/<a>_<b>/` folder exists per draping item.
 
@@ -191,14 +193,16 @@ z-weave writes the archive with the Store method (no compression), but a reader 
 <a id="s2"></a>
 ## 2. UUID encoding (*confirmed*)
 
-A `Uuid` is a pair of signed 64-bit integers `{int64 a; int64 b;}`. In binary data it is 16 bytes: `a` then `b`. In text it has two forms:
+A `Uuid` is a pair of unsigned 64-bit integers `{uint64 a; uint64 b;}`. In binary data it is 16 bytes: `a` then `b`. In text it has two forms:
 
 | Context | Form | Example |
 |---|---|---|
-| ZIP entry paths | `<a>_<b>` | `drapingBoard/123_-456/scene.zls` |
-| JSON values | `<a>/<b>` | `"frontMaterial": "123/-456"` |
+| ZIP entry paths | `<a>_<b>` | `drapingBoard/222971026478300_101/scene.zls` |
+| JSON values | `<a>/<b>` | `"frontMaterial": "748866488046100/2840"` |
 
-`a` and `b` are written in decimal and may be negative. A reader **SHOULD** accept both forms in either context.
+`a` and `b` are written in unsigned decimal. A reader **SHOULD** accept both forms in either context.
+
+z-weave makes a new UUID from a nanosecond clock reading (`a`) and a counter that counts up within one run of the program (`b`). A reader **MUST NOT** rely on that: some UUIDs are fixed constants, such as the auto draping item `222971026478300/101` ([section 6](#s6)).
 
 The value `{0, 0}` means null / unset. It is used instead of a separate "has value" flag. A reader **MUST** treat a null UUID as an absent reference.
 
@@ -235,52 +239,111 @@ Board-level binary record. Fixed layout, no version field.
 | `int32` | `itemCount` | Number of draping items. |
 | `Uuid[itemCount]` | `itemUuids` | Each item's UUID, in board order. Each has a matching `drapingBoard/<a>_<b>/` folder. |
 
+The list always includes the auto item, `222971026478300/101` ([section 6](#s6)). `activeItemUuid` is the item the user had selected; it is not always the auto item (3 of 38 samples).
+
 *Informative.* Example: a 52-byte entry is 16 + 4 + 2 × 16, i.e. two items.
 
 <a id="s5"></a>
-## 5. `drapingBoard/<a>_<b>/drapingItemHeader`
+## 5. `drapingBoard/<a>_<b>/drapingItemHeader` (*confirmed*)
 
-Per-item binary record. A primitive is written as its raw bytes; a variable-length array is prefixed by an `int64` element count.
+Per-item binary record, little-endian. A primitive is written as its raw bytes. Which fields are present depends on the file version: the `version` of the **main** `scene.zls` ([section 6](#s6)), not the item's own copy. z-weave rewrites every header in the current layout on each save, so all items in one file share the layout.
 
-| Type | Name | Status | Description |
+| Type | Name | Present when | Description |
 |---|---|---|---|
-| `int64` | `nameLength` | *confirmed* | |
-| `char[nameLength]` | `name` | *confirmed* | Item name. Not null-terminated. |
-| `int64` | `dateTime` | *confirmed* | Milliseconds since 0001-01-01. Unix ms = `dateTime − 62135596800000`. |
-| `int32` | `sceneMode` | *confirmed* | **File version 1.95 and later only.** See warning below. |
-| `int32` | `frameNo` | *confirmed* | Simulation frame number. |
-| `float` | `avatarTick` | *traced* | |
-| `float` | `avatarCurAniTime` | *traced* | |
-| `bool` | `isAvatarAnimationStartPose` | *confirmed* | **File version 1.84 and later only.** |
-| `float` | `poseAdjustParam` | *traced* | Only if `isAvatarAnimationStartPose`. Where the draping animation stands between the start and end pose, 0.0–1.0 ([section 6.3](#s6.3)). |
-| `JointAxis[55][3]` | `avatarAnimationStartPose` | *traced* | Only if `isAvatarAnimationStartPose`. 1,980 bytes: the 54 joints of a pose plus the root joint ([section 9.2](#s9.2)). No sample has it. |
-| `int32` × 4 | `imageWidth`, `imageHeight`, `imageBytesPerChannel`, `imageNumChannels` | *traced* | Thumbnail dimensions. |
-| `bool` | `imageIsCompressed` | *confirmed* | `true`: `imageData` is a complete JPEG or PNG file. |
-| `int32` | `imageDataSize` | *confirmed* | |
-| `uint8[imageDataSize]` | `imageData` | *confirmed* | Thumbnail. Detect the format by magic: `FF D8` = JPEG, `89 50 4E 47` = PNG. |
-| `int64` | `tempSewingIdxSetCount` | *traced* | |
-| `int32[tempSewingIdxSetCount]` | `tempSewingIdxSet` | *traced* | |
+| `int64` | `nameLength` | always | |
+| `char[nameLength]` | `name` | always | Item name, UTF-8. Not null-terminated. |
+| `int64` | `dateTime` | always | Milliseconds since 0001-01-01. Unix ms = `dateTime − 62135596800000`. |
+| `int32` | `sceneMode` | ≥ 1.86 | Mode when the item was saved: `0` = design, `1` = simulation. |
+| `int32` | `frameNo` | always | Simulation frame number. |
+| `float` | `avatarTick` | always | Accumulated avatar animation time. |
+| `float` | `avatarCurAniTime` | ≥ 1.49 | Avatar animation time. `-1.0` means "derive it from `avatarTick` and the avatar's `animationSpeed`". |
+| `bool` | `isAvatarAnimationStartPose` | ≥ 1.82 | The item has its own start pose for a Zeta avatar. |
+| `float` | `poseAdjustParam` | if `isAvatarAnimationStartPose` | Where the draping animation stands between the start and end pose, 0.0–1.0 ([section 6.3](#s6.3)). |
+| `JointAxis[n][3]` | `avatarAnimationStartPose` | if `isAvatarAnimationStartPose` | Replaces the avatar's start pose ([section 9.2](#s9.2)). `n` = 55 (54 joints plus the root) from 1.94, 54 before. |
+| `bool` | `isTransitionStartPose` | ≥ 1.100 | The item has a start pose for an animated (FBX) avatar. See below. |
+| … | transition start pose | if `isTransitionStartPose` | See below. |
+| `int32` | `animationTrackIndex` | = 1.97 exactly | Not used. |
+| `int32` | `imageWidth` | always | Thumbnail width. |
+| `int32` | `imageHeight` | always | Thumbnail height. |
+| `int32` | `imageBytesPerChannel` | always | |
+| `int32` | `imageNumChannels` | always | |
+| `bool` | `imageIsCompressed` | always | `true`: `imageData` is a complete JPEG or PNG file. `false`: raw pixels, `imageWidth × imageHeight × imageNumChannels × imageBytesPerChannel` bytes. |
+| `int32` | `imageDataSize` | always | May be `0` (no thumbnail). |
+| `uint8[imageDataSize]` | `imageData` | always | Thumbnail. Detect the format by magic: `FF D8` = JPEG, `89 50 4E 47` = PNG. |
+| `int32` | `tempSewingCount` | > 1.43 | |
+| `int32[tempSewingCount]` | `tempSewingIdxSet` | > 1.43 | Indices of the sewing springs in `simWorldData` that come from temporary seams (`isTempSewing`, [section 6.5](#s6.5-seams)), ascending. |
+| `int32` | `initPatternUVCount` | ≥ 1.55 and < 1.68 | |
+| `InitPatternUV[initPatternUVCount]` | `initPatternUV` | ≥ 1.55 and < 1.68 | Each pattern's fabric placement at the time the item was saved. |
+
+```
+InitPatternUV {             // 44 bytes
+  Uuid   uuid;              // cloth pattern
+  float  posX, posY;        // same as clothPatterns.<uuid>.patternUV_pos
+  float  localPosX, localPosY;
+  float  scaleX, scaleY;
+  float  angle;
+}
+```
+
+`JointAxis` is defined in [section 9.2](#s9.2).
+
+*Informative.* Every one of the 82 headers in the samples parses to its last byte with these rules. None has a start pose, and every thumbnail is a compressed 512 × 512 PNG with `imageBytesPerChannel` 8 and `imageNumChannels` 4. 8 items from version 1.66–1.67 have `initPatternUV`.
 
 <img src="images/thumbnail.png" alt="Draping item thumbnail: an avatar wearing a white long-sleeve T-shirt" width="256" height="256">
 
 *Figure 2. `imageData` of a real draping item (512 × 512 PNG). Sample: [M_Long sleeve t-shirt.zls][sample], first draping item.*
 
-> [!WARNING]
-> **Older files.** The record has no version field, but its layout depends on the file version, the `version` of the same item's `scene.zls` ([section 6](#s6)). Items in one file can have different versions. In the samples:
->
-> | File version | `sceneMode` | `isAvatarAnimationStartPose` and the fields that depend on it |
-> |---|---|---|
-> | 1.66 – 1.74 | absent | absent |
-> | 1.84 – 1.85 | absent | present |
-> | 1.95 – 1.99 | present | present |
->
-> Versions between these ranges are untested.
+#### Transition start pose (*traced*)
 
-A reader:
+From version 1.100, for animated avatars only. No sample has it. A string is an `int64` byte count followed by UTF-8 bytes.
 
-- **SHOULD** decide which fields are present from the file version, as in the table above;
-- **SHOULD NOT** parse fields between `frameNo` and the thumbnail at fixed offsets;
-- **SHOULD** find the thumbnail by scanning forward for `FF D8 FF` or `89 50 4E 47`. The 5 bytes before the match are `[bool imageIsCompressed][int32 imageDataSize]` in every known sample, with or without `sceneMode`.
+```
+float   poseAdjustParam
+string  name
+double  startTimeSec
+double  endTimeSec
+int64   nodeCount
+Node[nodeCount] {
+  string  nodeName
+  Channel translation[3], rotation[3], scaling[3]   // X, Y, Z
+}
+Channel {
+  bool   exists
+  int64  keyCount
+  Key[keyCount]
+}
+Key {                // 24 bytes, written as a raw C struct
+  double timeSec
+  double value
+  int32  interpolation   // 0 = constant, 1 = linear, 2 = cubic
+  uint8  padding[4]
+}
+```
+
+<a id="s5.1"></a>
+### 5.1 `drapingBoard/<a>_<b>/initState` (*confirmed*)
+
+A cache of the meshes z-weave built for the item's objects, so it can restore the item without building them again. Binary, little-endian. Four maps, in this order:
+
+```
+Map clothPatterns
+Map buttons
+Map seams
+Map buttonholes
+
+Map {
+  int32  count
+  Entry[count] {
+    Uuid   uuid             // a key in the item's scene.zls
+    int32  size
+    uint8  data[size]
+  }
+}
+```
+
+`data` is z-weave's internal mesh state for that object (for a cloth pattern: its tessellated 2D mesh and boundary indices). Its layout is not described here. A reader does not need it: the draped geometry is in `simWorldData` ([section 7](#s7)).
+
+*Informative.* z-weave fills these maps only for items stored in simulation mode. All 82 items in the samples parse to the last byte, and every key matches an object in the item's `scene.zls`.
 
 <a id="s6"></a>
 ## 6. `scene.zls` and `drapingBoard/<a>_<b>/scene.zls` (*confirmed*)
@@ -292,12 +355,18 @@ A file holds one copy per draping item, plus a top-level one:
 | Entry | Content |
 |---|---|
 | `scene.zls` | The **main scene**: the design as it was open in z-weave when the file was saved. |
-| `drapingBoard/<a>_<b>/scene.zls` | The design of one draping item, stored when that item was last saved. Pairs with the same folder's `simWorldData`. |
+| `drapingBoard/<a>_<b>/scene.zls` | The design of one draping item. Pairs with the same folder's `simWorldData`. |
 
-The main scene usually equals the active item's copy byte for byte (34 of 38 samples), but not always: in 3 samples the item's copy has extra `materials`, and in 1 sample only `version` differs (`1.85.72` vs `1.85.43`). A reader:
+**The auto item.** Every file has a draping item with UUID `222971026478300/101` (folder `222971026478300_101`), named "Auto draping item" in the samples. On each save z-weave copies the live design and simulation into it, and on open it shows this item. The other items are snapshots the user stored. The main scene therefore normally equals the auto item's copy (35 of 38 samples byte for byte; in the other 3 the item's copy has extra `materials`).
 
-- **MUST** read the main scene if the file has no draping board, and **SHOULD** ignore the draping board when the main scene's `version` is below 1.14 (*traced*): such boards use an incompatible layout;
-- **SHOULD** use an item's own `scene.zls` together with that item's `simWorldData`, not the main scene: UUIDs, materials and the file version that decides the `drapingItemHeader` layout ([section 5](#s5)) all come from the item's copy.
+**Versions.** Only the main scene's `version` is updated on save. Each item's copy is rewritten in the current layout on every save, but keeps the `version` string it had when the item was created (e.g. `1.85.43` in an item of a `1.85.72` file). The main scene's `version` is the **file version**: it decides the layout of every `drapingItemHeader` ([section 5](#s5)) and every version-dependent rule for the JSON of all copies.
+
+A reader:
+
+- **MUST** take the file version from the main scene, and **SHOULD NOT** use an item copy's `version`;
+- **MUST** read the main scene if the file has no draping board, and **MUST** ignore the draping board when the file version is below 1.14: such boards use an incompatible layout;
+- **SHOULD** show the auto item by default;
+- **SHOULD** use an item's own `scene.zls` together with that item's `simWorldData`, not the main scene: UUIDs and materials come from the item's copy.
 
 ```
 {
@@ -318,7 +387,7 @@ The main scene usually equals the active item's copy byte for byte (34 of 38 sam
 
 `version` is a `"major.minor.patch"` string. This document uses it as the file version. `product.type` is `"zweave"` in every sample.
 
-Every map is keyed by UUID in JSON form (`<a>/<b>`). Design objects (seams, buttons, zippers, …) are described in [section 6.5](#s6.5). Other keys are not described here. A reader **MUST** use the default given below when a field is absent.
+Every map is keyed by UUID in JSON form (`<a>/<b>`). Design objects (seams, buttons, zippers, …) are described in [section 6.5](#s6.5), and simulation settings and the remaining maps in [section 6.6](#s6.6). A reader **MUST** use the default given below when a field is absent.
 
 Objects refer to each other by UUID. Figure 3 shows the references this document describes.
 
@@ -334,18 +403,70 @@ Objects refer to each other by UUID. Figure 3 shows the references this document
 
 One garment pattern piece. The key matches a cloth's `uuid` in `simWorldData` ([section 7.2](#s7.2)).
 
+> [!WARNING]
+> **Keys with a trailing space.** z-weave writes `"activationOrder "` and `"layerNumber "` with a space at the end, here and in `clothMeshes`. Readers **MUST** look the keys up with the space.
+
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `surface` | UUID string | — | Key into `objects.surfaces` ([section 6.4](#s6.4)): the 2D shape. |
+| `frontMaterial` | UUID string | — | Key into `objects.materials`: the outside of the fabric. |
+| `backMaterial` | UUID string | — | Material of the inside. At first a copy of the front. |
+| `sideMaterial` | UUID string | — | Material of the cut edges. At first a copy of the front. |
+| `useBackMaterial` | bool | `false` | Use `backMaterial`; otherwise the front material is used on both sides. |
+| `useSideMaterial` | bool | `false` | Use `sideMaterial`. |
 | `joinInSimulation` | bool | `true` | If `false`, the pattern is not part of the garment. A reader **SHOULD** skip it (z-weave's exporter does). |
+| `showIn3DView` | bool | `true` | |
+| `transformNew` | float[11] | identity | Placement of the flat piece in 3D before simulation (translation in cm, rotation, scale). Same 11-number layout as in [section 6.5](#s6.5). |
+| `deformAxisXCurvature`, `deformAxisYCurvature` | float | `0.0` | Bend the placed piece around its X or Y axis before simulation. |
+| `deformSpiral` | float | `0.0` | Twist the placed piece before simulation. |
+| `deformAxisAngle` | float | `0.0` | Direction of the bend axis. |
+| `simulationObjectType` | int | `0` | `0` = dynamic (simulated), `1` = kinematic, `2` = static. |
+| `collision` | bool | `true` | Collides with other cloth. |
+| `hold` | bool | `false` | Frozen: the piece does not move during simulation. |
+| `harden` | bool | `false` | Simulate with fixed high stiffness (stretch 500000 u / 700000 v, bending 100) instead of the fabric's. |
+| `makeStiffWhenDraping` | bool | `false` | Stiff during the draping phase only (used for pleats). |
+| `activationOrder ` | float | `0.0` | Note the trailing space. The piece joins the simulation at `activationOrder × simulationParams.activationInterval`. |
+| `activeFrame` | int | `0` | Not used. |
+| `layerNumber ` | int | `0` | Note the trailing space. Collision layer, −5 to 5. Where pieces on different layers touch, the simulator keeps them in layer order. |
 | `enableCreaseAngle` | bool | `false` | See [section 12.2](#s12.2). |
-| `frontMaterial` | UUID string | — | Key into `objects.materials`. |
-| `surface` | UUID string | — | Key into `objects.surfaces` ([section 6.4](#s6.4)). |
+| `wire` | bool | `false` | Simulate the piece as a stiff wire-like shell ("rigid"). |
+| `wireVolumeStiffness` | float | `1e6` | With `wire`: bend stiffness. |
+| `wireStretchStiffness` | float | `1e6` | With `wire`: stretch stiffness. |
+| `wireDensity` | float | `100` | With `wire`: density, g/m². |
+| `useCustomEdgeLength` | bool | `false` | Use `customEdgeLength` instead of `simulationParams.meshingEdgeLength`. |
+| `customEdgeLength` | float | `2.0` | Target triangle edge length of the simulation mesh, cm. |
+| `useCustomSmoothing` | bool | `false` | |
+| `customSmoothingLength` | float | `2.0` | cm. |
+| `patternUV_pos` | `[float, float]` | `[0, 0]` | Fabric Placer translation ([section 11](#s11)). |
+| `patternUV_localPos` | `[float, float]` | `[0, 0]` | Used only for display in z-weave; not part of the UV formula. |
+| `patternUV_scaleX`, `patternUV_scaleY` | float | `1.0` | Fabric Placer scale. |
 | `patternUV_angle` | float | `0.0` | Fabric Placer rotation, degrees. |
-| `patternUV_scaleX` | float | `1.0` | Fabric Placer X scale. |
-| `patternUV_scaleY` | float | `1.0` | Fabric Placer Y scale. |
-| `patternUV_pos` | `[float, float]` | `[0, 0]` | Fabric Placer translation. |
+| `sculptInfoCount` | int | `0` | Number of entries in `sculptInfos`. |
+| `sculptInfos` | object | — | Present only if `sculptInfoCount > 0`. Keys `"0"`, `"1"`, …; each `{radius, origin [x,y,z], delta [x,y,z], deltaMap}`: a manual push of the 3D shape. |
 
-`patternUV_localPos` also appears in real files but is not used by the UV formula ([section 11](#s11)).
+**Fabric physics.** The same object also holds the fabric's simulation properties:
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `category` | int | `0` | Fabric preset the values came from: `0` Knit Jersey Single, `1` Knit Lycra, `2` Knit Mesh, `3` Knit Rib, `4` Knit Slub, `5` Knit Velvet Crushed, `6` Leather Medium, `7` Non-Woven Neoprene, `8` Woven Chiffon, `9` Woven Corduroy, `10` Woven Denim, `11` Woven Micro Fiber, `12` Woven Wool, `13` Knit Interlock, `14` Woven Crepe, `15` Woven Twill, `16` Jacquard, `17` Poplin, `18` Taffeta, `19` Terry Cloth, `20` Seersucker, `21` Satin, `22` Boucle, `23` Tweed, `24` Towel Terry, `25` Worsted Herringbone, `26` Ultrasuede, `27` ITY, `28` Crepe de Chine, `29` Lace, `30` Jacquard (new). |
+| `categoryVersion` | int | `0` | |
+| `anisotropy` | int | `1` | Odd = the `_u`, `_v` (and `X`, `Y`) values are used separately; even = the first is used for both. |
+| `stretch_stiffness_u`, `stretch_stiffness_v` | float | `50000`, `70000` | Stretch stiffness along the fabric's u and v directions. |
+| `stretch_damping` | float | `10` | |
+| `shear_stiffness`, `shear_damping` | float | `10000`, `0` | |
+| `bending_stiffness_u`, `bending_stiffness_v` | float | `25`, `50` | |
+| `bending_damping` | float | `1` | |
+| `globalDamping` | float | `0` | |
+| `frictionStatic`, `frictionDynamic` | float | `0.3` | |
+| `rigidDamping` | float | `0` | |
+| `shapeMatching` | float | `0` | |
+| `thickness` | float | `0.05` | Simulation thickness, cm. |
+| `thicknessVisual` | float | `0.05` | Rendered thickness, cm. |
+| `meshBoundaryType` | int | `0` | How the cut edge is rendered: `0` flat, `1` round, `2` double, `3` outline. |
+| `density` | float | `0.008` | g/cm². |
+| `windLift`, `windDrag` | float | `0.2` | Wind response. |
+| `airPressure` | float | `0` | |
+| `elasticRatioX`, `elasticRatioY` | int | `100` | Rest length in percent (1–100) along the fabric's X and Y, after the Fabric Placer rotation. Below `100` the piece is simulated as if cut smaller, so it stretches. Without `anisotropy`, X is used for both. |
 
 <a id="s6.2"></a>
 ### 6.2 `objects.materials.<uuid>`
@@ -353,13 +474,30 @@ One garment pattern piece. The key matches a cloth's `uuid` in `simWorldData` ([
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `basecolor` | `[r, g, b, a]` | `[1, 1, 1, 1]` | Flat base color. Only `r, g, b` are used; opacity comes from `alpha`. |
+| `colorProfile` | int | `1` | Color space of `basecolor`: `0` = linear, `1` = sRGB. |
 | `alpha` | float | `1.0` | Designer opacity slider. **Independent of `basecolor[3]`.** A value below `1.0` makes the material translucent ([section 13.1](#s13.1)). |
+| `roughness` | float | `0.3` | PBR roughness. |
+| `specular` | float | `0.5` | |
+| `metalness` | float | `0.0` | |
+| `normalIntensity` | float | `0.5` | Normal map strength. |
+| `invertNormalMapY` | bool | `true` | The normal map's green channel points down (DirectX convention). |
+| `displacementIntensity` | float | `0.0` | |
+| `tesselationFactor` | float | `1.0` | For displacement. |
+| `occlusion` | float | `1.0` | Ambient occlusion strength. |
+| `anisotropyLevel`, `anisotropyAngle` | float | `0.0` | Anisotropic highlight. |
+| `sheenColor` | `[r, g, b, a]` | `[1, 1, 1, 1]` | |
+| `sheenValue` | float | `0.0` | |
+| `isDoubleSided` | bool | `true` | |
 | `width` | float | `10.0` | Physical texture tile width, cm. |
 | `height` | float | `10.0` | Physical texture tile height, cm. |
 | `textures.assetUuid` | UUID string | — | The fabric bundle holding this material's textures ([section 8](#s8)). |
 | `textures.basecolor` | string | — | Path of the base color image inside the fabric bundle. |
 | `textures.normal` | string | — | Path of the normal map inside the fabric bundle. |
 | `textures.alpha` | string | — | Path of a **separate** opacity map inside the fabric bundle ([section 13.1](#s13.1)). |
+| `textures.roughness`, `.specular`, `.metalness`, `.displacement`, `.occlusion`, `.anisotropyAngle` | string | `""` | Paths of the other maps, same form. Empty if unused. |
+| `textures.isCustom` | bool | — | `false` for zipper tape materials, `true` for all others. |
+| `textures.isZipperFabric` | bool | `false` | A zipper tape material ([section 6.5](#s6.5-zippers)). |
+| `textures.useCustomBaseColor` | bool | `false` | |
 
 *Informative.* `width`/`height` are a copy, made at save time, of the fabric's `.u3m` `material.front.basecolor.texture.image.{width,height}`. The live z-weave app re-reads the `.u3m`, but for a saved file the two values were found to be identical.
 
@@ -375,7 +513,18 @@ One avatar. The key matches the avatar body's `uuid` in `simWorldData` ([section
 | `meterialColor` | `[r, g, b, a]` | `[1, 1, 1, 1]` | Flat base color (Zeta avatars only). Misspelled; see warning below. |
 | `roughness` | float | `0.5` | PBR roughness. |
 | `metallic` | bool | `false` | PBR metallic (0.0 / 1.0). |
-| `subType` | int | — | `0` = legacy Mannequin, `1` = Zeta. In practice only Zeta avatars have an asset bundle. |
+| `subType` | int | `0` | `0` = legacy Mannequin, `1` = Zeta. In practice only Zeta avatars have an asset bundle. |
+| `localTransform` | float[11] | identity | Avatar placement. Same 11-number layout as in [section 6.5](#s6.5). Before version 1.51, `localPosition` `[x, y, z]` instead. |
+| `animationSpeed` | float | `1.0` | Speed of the draping animation ([below](#s6.3)). |
+| `assetFolderType` | int | `0` | Where the avatar asset comes from: `0` = built-in, `1` = the user's own or stored in the file. |
+| `animationTrackIndex` | int | `0` | Animation track, for FBX avatars. |
+| `texture` | int | `0` | Zeta skin: `0` = human, `1` = mannequin look. |
+| `specularity` | float | — | |
+| `accessoryNames` | string[5] | — | Selected accessory for: underwear top, underwear bottom, socks, shoes, hair. `NONE_SHOES` means no shoes. |
+| `accessoryColors` | `[r, g, b, a]`[5] | — | Colors of the same five accessories. |
+| `meshPartsCount`, `activatedStateForMeshPart<i>` | int, bool | — | Which mesh parts are shown, for FBX and USD avatars. |
+| `materialUuid` | UUID string | — | Legacy. |
+| `refCount`, `refValue<i>`, `measCount`, `measUsed<i>`, `measValue<i>`, `dynBodyMode` | | | Legacy body sizing of non-Zeta avatars. `dynBodyMode`: `0` = use `refValue`s, `1` = use `measValue`s. |
 
 > [!WARNING]
 > **Misspelled key.** The key is `meterialColor`, not `materialColor`. The typo is part of the format: readers **MUST** look up `meterialColor`, and writers **MUST** write it with this spelling.
@@ -399,9 +548,9 @@ When a pose UUID is null, z-weave uses the built-in pose of that body type whose
 Files older than version 1.34 name poses by `initialPoseName` and `endPoseName` (the pose's `displayName`) instead of UUIDs.
 
 <a id="s6.4"></a>
-### 6.4 2D pattern geometry (*traced*)
+### 6.4 2D pattern geometry (*confirmed*)
 
-The flat 2D pattern pieces shown in z-weave's pattern editor are stored in four maps, separate from the draped 3D mesh in `simWorldData`. Checked visually against samples.
+The flat 2D pattern pieces shown in z-weave's pattern editor are stored in four maps, separate from the draped 3D mesh in `simWorldData`.
 
 The reference chain is:
 
@@ -422,21 +571,40 @@ Because a cloth pattern's UUID is also its cloth UUID in `simWorldData`, a 2D pi
 | Field | Type | Description |
 |---|---|---|
 | `name` | string | Piece name. |
-| `boundaryCurves` | UUID string[] | Keys into `objects.boundaryCurves`. |
+| `note` | string | Always a copy of `name`. |
+| `boundaryCurves` | UUID string[] | Keys into `objects.boundaryCurves`: the outline, holes and inner lines. |
 | `transform.translateX`, `translateY` | float | Translation, cm. |
-| `transform.rotation` | float | Degrees, around `rotationCenter`. |
+| `transform.rotation` | float | **Radians**, around `rotationCenter`. |
 | `transform.rotationCenter` | `[float, float]` | Pivot, in local coordinates. |
-| `transform.scaleX`, `scaleY`, `scaleFactor` | float | Effective scale is `scaleX × scaleFactor`, `scaleY × scaleFactor`. |
+| `transform.scaleX`, `scaleY` | float | Scale. `1.0` in every sample. |
+| `transform.scaleFactor` | float | Record of past resizing. The vertex positions are already resized, so a reader **MUST NOT** apply it. |
+| `uvLayoutTransform` | object | `{hasUvLayout, uvLayoutTranslateX, uvLayoutTranslateY, uvLayoutScaleX, uvLayoutScaleY, uvLayoutRotation, uvLayoutRotationCenter}`: a second placement of the piece used by z-weave's UV layout view. Same form as `transform`. Only when `hasUvLayout` is `true`. |
+| `seams` | UUID string[] | Seams attached to this piece ([section 6.5](#s6.5-seams)). |
+| `buttons`, `buttonholes` | UUID string[] | Buttons and buttonholes on this piece. |
+| `notchPoints` | UUID string[] | Vertices of notches. |
+| `anchorPoints` | UUID string[] | Vertices of pins. |
+| `pinPoints` | UUID string[] | Vertices of tack ends. |
+| `distanceMeasurementPoints` | UUID string[] | Vertices of distance measurements. |
+| `smoothVertices` | UUID string[] | Vertices marked as smooth corners. May name vertices that no longer exist. |
+| `uuidMirroredSurface` | UUID string | The surface this one mirrors, or null. |
+| `mirrorXAxis` | float | X position of the mirror axis. |
+| `uuidUnfoldVertexStart`, `uuidUnfoldVertexEnd` | UUID string | The fold line of an unfolded (symmetric) piece, or null. |
+| `myZipper`, `isZipperFirstSide`, `zipperCurveUuidNear`, `zipperCurveUuidFar` | | Zipper tapes only ([section 6.5](#s6.5-zippers)). |
 
 A local point `p` maps to pattern-board coordinates as:
 
 ```
-c, s  = cos(rotation°), sin(rotation°)
-lx    = (p.x - rotationCenter.x) * scaleX * scaleFactor
-ly    = (p.y - rotationCenter.y) * scaleY * scaleFactor
-out.x = lx*c - ly*s + rotationCenter.x + translateX
-out.y = lx*s + ly*c + rotationCenter.y + translateY
+c, s  = cos(rotation), sin(rotation)        // rotation in radians
+dx, dy = p.x - rotationCenter.x, p.y - rotationCenter.y
+rx    = dx*c - dy*s + rotationCenter.x
+ry    = dx*s + dy*c + rotationCenter.y
+out.x = rx * scaleX + translateX
+out.y = ry * scaleY + translateY
 ```
+
+Rotation is about `rotationCenter`; scaling is about the origin, after rotation.
+
+*Informative.* 300 surfaces in the samples are rotated (e.g. by 1.5708 = π/2), and 80 have a `scaleFactor` other than `1.0`.
 
 <a id="s6.4-boundary"></a>
 #### `objects.boundaryCurves.<uuid>`
@@ -451,10 +619,29 @@ Samples store each chain head to tail, but a reader **SHOULD** orient each curve
 <a id="s6.4-bezier"></a>
 #### `objects.bezierCurves.<uuid>`
 
-| Field | Type | Description |
-|---|---|---|
-| `controlVertices` | UUID string[4] | Cubic Bézier control points `P0, P1, P2, P3`, as keys into `objects.vertices`. |
-| `isLine` | bool | `true`: a straight segment from `P0` to `P3`; `P1`/`P2` carry no meaning. |
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `controlVertices` | UUID string[4] | — | Cubic Bézier control points `P0, P1, P2, P3`, as keys into `objects.vertices`. |
+| `isLine` | bool | `false` | `true`: a straight segment from `P0` to `P3`; `P1`/`P2` carry no meaning. |
+| `isStitch` | bool | `false` | A stitch is drawn along this curve. |
+| `isLogo` | bool | `false` | The curve outlines a logo. |
+| `isActivate` | bool | `true` | |
+| `isShowIn3DView` | bool | `false` | |
+| `isSmoothing` | bool | `false` | |
+| `foldIn3D` | bool | `false` | An inner line the piece folds along. |
+| `angle` | float | `180.0` | Fold angle, degrees. `180` = flat. |
+| `strength` | float | `100.0` | Fold strength, percent. |
+| `foldSideChange` | bool | `false` | Fold to the other side. |
+| `foldGap` | float | `0.0` | cm. |
+| `hasElastic` | bool | `false` | An elastic band along the curve. |
+| `elasticWidth` | float | `0.0` | cm. |
+| `elasticStrength` | float | `100.0` | Percent. |
+| `elasticRatio` | float | `100.0` | Rest length, percent. |
+| `hasRefine` | bool | `false` | Use a finer simulation mesh near the curve. |
+| `refineWidth` | float | `0.0` | Width of the refined band, cm. |
+| `refineResolution` | float | `2.0` | |
+| `hasWire` | bool | `false` | A stiff wire along the curve. |
+| `wireBendStiffness`, `wireStretchStiffness` | float | `1e6` | |
 
 <a id="s6.4-vertices"></a>
 #### `objects.vertices.<uuid>`
@@ -462,6 +649,8 @@ Samples store each chain head to tail, but a reader **SHOULD** orient each curve
 | Field | Type | Description |
 |---|---|---|
 | `position` | `[float, float]` | Local 2D position, cm. |
+| `type` | int | `0` = a point on a curve, `1` = a Bézier handle (`P1`/`P2`). |
+| `layer` | int | ASTM/AAMA DXF layer code: `2` = turn point (sharp corner), `3` = curve point. |
 
 <a id="s6.5"></a>
 ### 6.5 Design objects (*confirmed*)
@@ -734,6 +923,63 @@ A pattern end's vertex is listed in its surface's `pinPoints`. An avatar end's v
 - A button without `rotation` has `angle` in degrees instead; its rotation is `[0, −angle in radians, 0]`.
 - A button, buttonhole or logo without `vertexUuid` (or with a null one) stores its position as a 2D point in `insertPoint` (logos: `vertices`, then `insertPoint`).
 - A button or buttonhole without `transformNew` has an older `transform` layout, not described here.
+
+<a id="s6.6"></a>
+### 6.6 Simulation settings and other maps (*confirmed*)
+
+#### Simulation settings
+
+The scene-wide simulation settings are plain keys directly inside `objects`, next to the maps. Units are cm, g and seconds.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `meshingEdgeLength` | float | `2.0` | Target triangle edge length of simulation meshes, cm. A pattern may override it ([section 6.1](#s6.1)). |
+| `timeStep` | float | `30.0` | Simulation steps per second. |
+| `subStep` | int | `1` | |
+| `gravity` | `[x, y, z]` | `[0, -980, 0]` | cm/s². Y is up. |
+| `useWind` | bool | `false` | |
+| `wind` | `[x, y, z]` | `[-1, 0, -1]` | Wind direction. |
+| `windMagnitude` | float | `30.0` | |
+| `useAirResistance` | bool | `false` | |
+| `drapingTime` | float | `0.4` | Length of the draping phase, s. |
+| `activationInterval` | float | `0.1` | Time between activation steps, s. Seams and pieces start at `activationOrder × activationInterval`. |
+| `sewingStrength` | float | `50.0` | Percent. |
+| `sewingDamping` | float | `0.125` | 0.05–0.2. |
+| `groundPlane` | bool | `true` | Cloth collides with the ground. |
+| `groundFriction` | float | `0.7` | |
+| `groundMargin` | float | `0.1` | Height of the collision ground above the drawn ground, cm. |
+| `frictionStaticAvatar`, `frictionDynamicAvatar` | float | `0.05` | Cloth–avatar friction. |
+| `selfCollision` | bool | `true` | |
+| `thicknessScaling` | float | `0.4` | |
+| `solverAccuracyLevel`, `collisionAccuracyLevel` | int | `1` | 1–10. |
+| `pressureMapRatio` | float | `100.0` | |
+| `useSceneSmoothLength` | bool | `false` | |
+| `sceneSmoothLength` | float | `0.5` | |
+
+The other keys tune the solver and collision engine. A reader that does not simulate **MAY** ignore them: `solver type` (with a space), `useIEQS`, `staticCouplingMethod`, `dynamicCouplingMethod`, `preconditioner`, `nonlinearIterations`, `subIterations`, `maxSolverIterations`, `solverTolerance`, `absoluteSolverTolerance`, `convergenceType`, `dynCouplingStiffness`, `dynCouplingDamping`, `springRelaxation`, `dynamicCollisionRelaxation`, `staticCollisionRelaxation`, `dynamicCollisionResolveFreq`, `staticCollisionResolveFreq`, `bendSpringSolveFreq`, `bendSpringType`, `useLinearStretch`, `collisionType`, `fullDCDIteration`, `partialDCDIteration`, `fullCCDIteration`, `partialCCDIteration`, `pinchStabilizationMethod`, `boundingVolumeType`, `useParallelCollisionResolver`, `gpuCollisionResolver`, `gpuSolver`, `adaptiveSim`, `adaptiveMaxDistance`.
+
+#### `objects.clothMeshes.<uuid>`
+
+A garment piece imported as a 3D mesh instead of drawn as a 2D pattern. It has the same fields as a cloth pattern ([section 6.1](#s6.1)) except `surface`, the three material keys, `layerNumber ` and `useBackMaterial`/`useSideMaterial`, plus:
+
+| Field | Type | Description |
+|---|---|---|
+| `material` | UUID string | Not used. |
+| `pinPoints` | UUID string[] | |
+| `pinIndices` | int[] | |
+
+No sample has one.
+
+#### `objects.distanceMeasurements.<uuid>`
+
+A distance the user measures. Null in every sample.
+
+| Field | Type | Description |
+|---|---|---|
+| `uuidVertices0`, `uuidVertices1` | UUID string | The two ends, as for tacks ([section 6.5](#s6.5-tacks)). |
+| `mnnqTriIndices`, `mnnqUVPos`, `meshPartIndex` | | An end on the avatar, as for tacks. |
+| `isSecondOnSpace` | bool | The second end is a free point in space. |
+| `secondSpacePoint` | `[x, y, z]` | That point. |
 
 <a id="s7"></a>
 ## 7. `drapingBoard/<a>_<b>/simWorldData`
@@ -1400,9 +1646,7 @@ Both factors **MUST** be written explicitly: glTF defaults them to `1.0` (fully 
 <a id="appendix-b"></a>
 ## Appendix B. Not covered
 
-- `initState` and `grading.json` entries
-- `drapingItemHeader`: `sceneMode` values, `tempSewingIdxSet` meaning
-- `scene.zls`: back materials; `objects` maps other than those in sections 6.1–6.5
+- `grading.json` entries; the content of `initState` blobs
 - `simWorldData`: everything after the draped positions; the layout for `simVersion < 1.30`; how the axes of a cloth's `uvs` relate to the pattern board ([Figure 8](#s7.5))
 - Avatar bundles: blend shapes, accessories (OBJ), locators, markers, measurements, mouth
 - Skinning data in `mesh.zmesh` (bone influences, bone hierarchy)
