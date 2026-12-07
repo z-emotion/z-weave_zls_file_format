@@ -146,10 +146,10 @@ A `.zls` file is an 8-byte signature followed by a ZIP archive:
 | 0 | `uint64` | `signature` | **Big-endian.** One of the values below. |
 | 8 | — | archive | A standard ZIP archive, to the end of the file. |
 
-| Signature |
-|---|
-| `0xCD5C5E20B69F7CE7` |
-| `0x5AF447EAB46E9852` |
+| Signature | Status | Notes |
+|---|---|---|
+| `0xCD5C5E20B69F7CE7` | *confirmed* | Written by z-weave. Every sample uses it. |
+| `0x5AF447EAB46E9852` | *traced* | Also valid. No sample uses it. |
 
 A reader **MUST** reject a file whose signature is neither value. A reader **MUST** treat both values the same; nothing later in the file depends on which one was used.
 
@@ -160,6 +160,7 @@ z-weave writes the archive with the Store method (no compression), but a reader 
 
 | Entry path | Section | Notes |
 |---|---|---|
+| `scene.zls` | [6](#s6) | Main scene: design data (JSON) as it was open when saved |
 | `history.json` | [3](#s3) | Save history |
 | `drapingBoard/drapingBoardHeader` | [4](#s4) | List of draping items |
 | `drapingBoard/<a>_<b>/drapingItemHeader` | [5](#s5) | Per item: name, date, thumbnail |
@@ -167,8 +168,15 @@ z-weave writes the archive with the Store method (no compression), but a reader 
 | `drapingBoard/<a>_<b>/simWorldData` | [7](#s7) | Per item: simulated geometry |
 | `drapingBoard/<a>_<b>/initState` | — | *unknown* |
 | `drapingBoard/<a>_<b>/grading.json` | — | *unknown* |
-| `fabric_custom/<name>`<br>`fabric_infile/<name>`<br>`fabric/<name>` | [8](#s8) | Nested ZIP. Present only if a material references it. |
+| `fabric_custom/<name>`<br>`fabric_preset/<name>` | [8](#s8) | Nested ZIP. Present only if a material references it. |
 | `advance_avatar_custom/<a>_<b>` | [9](#s9) | Nested ZIP. Present only if a Zeta avatar is referenced. |
+| `pose/<a>_<b>` | — | *unknown*. Nested ZIP: custom avatar pose. |
+| `body_preset/<a>_<b>` | — | *unknown*. Nested ZIP: custom avatar body preset. |
+| `avatar_textures/<a>_<b>` | — | *unknown*. Nested ZIP: custom avatar textures. |
+| `accessories/…`<br>`accessories_custom/…`<br>`accessories_infile/…` | — | *unknown*. Buttons, zipper parts, logos, stitches. |
+| `grading.json` | — | *unknown* |
+| `colorway.json`, `colorway/…` | — | *unknown* |
+| `preview.png` | — | *unknown*. Not in every file. |
 
 `<a>_<b>` is a UUID in path form ([section 2](#s2)). One `drapingBoard/<a>_<b>/` folder exists per draping item.
 
@@ -271,13 +279,26 @@ A reader:
 - **SHOULD** find the thumbnail by scanning forward for `FF D8 FF` or `89 50 4E 47`. The 5 bytes before the match are `[bool imageIsCompressed][int32 imageDataSize]` in every known sample, with or without `sceneMode`.
 
 <a id="s6"></a>
-## 6. `drapingBoard/<a>_<b>/scene.zls` (*confirmed*)
+## 6. `scene.zls` and `drapingBoard/<a>_<b>/scene.zls` (*confirmed*)
 
-UTF-8 JSON. Despite the name, this is **not** the outer `.zls` container; it is one entry inside it. It holds parametric design data only, and no 3D vertex data. Draped geometry lives in `simWorldData` ([section 7](#s7)).
+UTF-8 JSON. Despite the name, this is **not** the outer `.zls` container; it is an entry inside it. It holds parametric design data only, and no 3D vertex data. Draped geometry lives in `simWorldData` ([section 7](#s7)).
+
+A file holds one copy per draping item, plus a top-level one:
+
+| Entry | Content |
+|---|---|
+| `scene.zls` | The **main scene**: the design as it was open in z-weave when the file was saved. |
+| `drapingBoard/<a>_<b>/scene.zls` | The design of one draping item, stored when that item was last saved. Pairs with the same folder's `simWorldData`. |
+
+The main scene usually equals the active item's copy byte for byte (34 of 38 samples), but not always: in 3 samples the item's copy has extra `materials`, and in 1 sample only `version` differs (`1.85.72` vs `1.85.43`). A reader:
+
+- **MUST** read the main scene if the file has no draping board, and **SHOULD** ignore the draping board when the main scene's `version` is below 1.14 (*traced*): such boards use an incompatible layout;
+- **SHOULD** use an item's own `scene.zls` together with that item's `simWorldData`, not the main scene: UUIDs, materials and the file version that decides the `drapingItemHeader` layout ([section 5](#s5)) all come from the item's copy.
 
 ```
 {
   "version": "1.99.46",
+  "product": { "type": "zweave" },
   "objects": {
     "clothPatterns":  { "<uuid>": { ... } },
     "materials":      { "<uuid>": { ... } },
@@ -291,7 +312,7 @@ UTF-8 JSON. Despite the name, this is **not** the outer `.zls` container; it is 
 }
 ```
 
-`version` is a `"major.minor.patch"` string. This document uses it as the file version.
+`version` is a `"major.minor.patch"` string. This document uses it as the file version. `product.type` is `"zweave"` in every sample.
 
 Every map is keyed by UUID in JSON form (`<a>/<b>`). Other keys (seams, buttons, zippers, …) exist but are not described here. A reader **MUST** use the default given below when a field is absent.
 
@@ -653,20 +674,36 @@ value[k] = axes[k].multDequant * q[k] + axes[k].min
 <a id="s8"></a>
 ## 8. Fabric asset bundles (*confirmed*)
 
-Fabric textures are stored in top-level entries under one of three prefixes: `fabric_custom/`, `fabric_infile/`, `fabric/`. Each entry is **itself a ZIP archive**.
+Fabric textures are stored in top-level entries. Each entry is **itself a ZIP archive**.
+
+| Prefix | Status | Content |
+|---|---|---|
+| `fabric_custom/<name>` | *confirmed* | The user's own fabrics, and fabrics stored inside the design ("infile"). z-weave writes infile fabrics under this prefix too, so inside the bundle the root folder may be `fabric_infile/<name>/` instead of `fabric_custom/<name>/`. |
+| `fabric_preset/<name>` | *confirmed* | A built-in preset fabric, such as `Default`. 8 of 38 samples. |
+| `fabric_infile/<name>`, `fabric/<name>` | *traced* | Valid, but z-weave does not write them and no sample has them. |
 
 #### Finding a material's bundle
 
-1. Take the **second path segment** of the material's `textures.basecolor` (or `textures.normal`) path as the fabric name. Example: `"fabric_infile/WV-00101/textures/WV-00101.png"` → `WV-00101`.
-2. Try `fabric_custom/<name>`, then `fabric_infile/<name>`, then `fabric/<name>`, and use the first one that exists. The first path segment of the JSON path does **not** reliably tell which prefix was used.
+Neither of the two keys below finds every bundle, so a reader **SHOULD** try both, in this order:
+
+1. **By UUID.** Open each bundle once and read its `asset.json`; pick the bundle whose `uuid` equals the material's `textures.assetUuid`. This is the only way to find a `fabric_preset/` bundle: its materials have an empty `textures.basecolor`.
+2. **By name.** Take the **second path segment** of the material's `textures.basecolor` (or `textures.normal`) path as the fabric name, e.g. `"fabric_infile/WV-00101/textures/WV-00101.png"` → `WV-00101`. Try `fabric_custom/<name>`, `fabric_preset/<name>`, `fabric_infile/<name>`, then `fabric/<name>`. The first path segment does **not** tell which prefix was used. This finds bundles that have no `asset.json`, or whose `asset.json` UUID differs from the material's.
+
+The bundle may also be missing entirely: the material then names a fabric that z-weave did not save (in the samples, built-in library fabrics with `isCustom: false` and fabrics whose bundle was dropped). A reader **MUST** fall back to the flat `basecolor` color.
+
+Materials whose texture paths start with `accessories/zipperFabrics/` are zipper tapes, not garment fabrics. Their bundles are under `accessories/` and are not described here.
+
+*Informative.* Of 1,020 textured garment materials in the samples, 961 are found by both keys, 36 only by UUID, 14 only by name, and 9 by neither.
 
 #### Bundle contents
 
 | Entry | Description |
 |---|---|
-| `asset.json` | `{"uuid": "<a>/<b>"}`, equal to the material's `textures.assetUuid`. |
+| `asset.json` | `{"type": "Fabric", "uuid": "<a>/<b>"}`. Usually equal to the material's `textures.assetUuid`. Missing from some bundles. |
 | `<name>.u3m` | JSON material descriptor. Read: `material.front.basecolor.texture.image.{width, height, path}` and the matching normal map path. |
 | `textures/*` | Image files. The paths in `textures.basecolor` / `textures.normal` / `textures.alpha` point here. |
+| `<name>.png` | Thumbnail. Not needed for rendering. |
+| `<name>.xtex` | XML material descriptor (`<material name="…">`). In every preset bundle and some custom ones; not needed when the `.u3m` is present. |
 
 *Informative.* `.u3m` also has a `repeat: {mode, rotation}` field. It is not used for size or UV export, and is probably a live-rendering setting.
 
