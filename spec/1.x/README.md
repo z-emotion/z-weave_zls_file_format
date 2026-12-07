@@ -23,6 +23,7 @@ The `.zls` file format written by z-weave.
   - [6.2 materials](#s6.2)
   - [6.3 mannequins](#s6.3)
   - [6.4 2D pattern geometry](#s6.4)
+  - [6.5 Design objects](#s6.5)
 - [7. simWorldData](#s7)
   - [7.1 Fixed descriptors](#s7.1)
   - [7.2 Cloth array](#s7.2)
@@ -31,6 +32,7 @@ The `.zls` file format written by z-weave.
   - [7.5 uvs are not texcoords](#s7.5)
   - [7.6 Quantizer](#s7.6)
 - [8. Fabric asset bundles](#s8)
+  - [8.1 Accessory bundles](#s8.1)
 - [9. Avatar asset bundles](#s9)
   - [9.1 Rigid avatar parts](#s9.1)
 - [10. mesh.zmesh](#s10)
@@ -173,7 +175,7 @@ z-weave writes the archive with the Store method (no compression), but a reader 
 | `pose/<a>_<b>` | — | *unknown*. Nested ZIP: custom avatar pose. |
 | `body_preset/<a>_<b>` | — | *unknown*. Nested ZIP: custom avatar body preset. |
 | `avatar_textures/<a>_<b>` | — | *unknown*. Nested ZIP: custom avatar textures. |
-| `accessories/…`<br>`accessories_custom/…`<br>`accessories_infile/…` | — | *unknown*. Buttons, zipper parts, logos, stitches. |
+| `accessories/…`<br>`accessories_custom/…`<br>`accessories_infile/…` | [8.1](#s8.1) | Nested ZIP. Buttons, zipper parts, logos, stitches. |
 | `grading.json` | — | *unknown* |
 | `colorway.json`, `colorway/…` | — | *unknown* |
 | `preview.png` | — | *unknown*. Not in every file. |
@@ -314,7 +316,7 @@ The main scene usually equals the active item's copy byte for byte (34 of 38 sam
 
 `version` is a `"major.minor.patch"` string. This document uses it as the file version. `product.type` is `"zweave"` in every sample.
 
-Every map is keyed by UUID in JSON form (`<a>/<b>`). Other keys (seams, buttons, zippers, …) exist but are not described here. A reader **MUST** use the default given below when a field is absent.
+Every map is keyed by UUID in JSON form (`<a>/<b>`). Design objects (seams, buttons, zippers, …) are described in [section 6.5](#s6.5). Other keys are not described here. A reader **MUST** use the default given below when a field is absent.
 
 Objects refer to each other by UUID. Figure 3 shows the references this document describes.
 
@@ -440,6 +442,279 @@ Samples store each chain head to tail, but a reader **SHOULD** orient each curve
 | Field | Type | Description |
 |---|---|---|
 | `position` | `[float, float]` | Local 2D position, cm. |
+
+<a id="s6.5"></a>
+### 6.5 Design objects (*confirmed*)
+
+Besides the pattern pieces, `objects` holds the things a designer adds to them: seams, zippers, stitches, buttons and so on. Each is a map keyed by UUID, like the maps above. A map with no entries is written as `null`.
+
+| Map | What it is | Attached to | Items (of 82) |
+|---|---|---|---|
+| [`seams`](#s6.5-seams) | Two pattern edges sewn together | Curve ranges | 79 of 82 items |
+| [`zippers`](#s6.5-zippers) | A zipper sewn between two pattern edges | Curve ranges | 17 |
+| [`stitches`](#s6.5-stitches) | Decorative topstitching drawn along curves | Curves | 49 |
+| [`innerLineRenderers`](#s6.5-inner-lines) | Inner lines drawn on the 3D garment | Curves | 2 |
+| [`buttons`](#s6.5-buttons) | A button (3D model) | One point | 41 |
+| [`buttonholes`](#s6.5-buttonholes) | A buttonhole (textured quad) | One point | 24 |
+| [`buttonConnections`](#s6.5-button-connections) | Which button goes through which buttonhole | A button and a buttonhole | 22 |
+| [`logos`](#s6.5-logos) | A logo or print (textured patch) | One point | 23 |
+| [`pins`](#s6.5-pins) | Holds one pattern point in place during simulation | One point | 15 |
+| [`tacks`](#s6.5-tacks) | Pulls two points together during simulation | Two points | 30 |
+| [`notches`](#s6.5-notches) | A notch mark on a pattern edge | One point | 10 |
+| [`groups`](#s6.5-groups) | Named group of pattern pieces | Surfaces | 0 (*traced*) |
+| [`guidelines`](#s6.5-guidelines) | Guide line on the 2D pattern board | Board | 0 (*traced*) |
+
+#### Common rules
+
+**Points.** An object attached to one point names a key in `objects.vertices` ([section 6.4](#s6.4-vertices)). The point is in the local coordinates of a surface, in cm, like curve control points; apply that surface's transform to place it on the board. The surface that owns the object lists it:
+
+| Object | Listed in `surfaces.<uuid>.…` |
+|---|---|
+| Seam | `seams` (the seam UUID) |
+| Button | `buttons` (the button UUID) |
+| Buttonhole | `buttonholes` (the buttonhole UUID) |
+| Pin | `anchorPoints` (the pin's vertex UUID) |
+| Tack end on a pattern | `pinPoints` (the tack's vertex UUID) |
+| Notch | `notchPoints` (the notch's vertex UUID) |
+
+Logos, buttonholes, stitches and inner lines also name their cloth pattern (`patternUuid`) or surface (`surfaceUuid`) directly.
+
+**Curve ranges.** Seams and zippers name parts of `objects.bezierCurves` entries:
+
+```
+SeamPart: { "curve": "<bezierCurve uuid>", "surface": "<surface uuid>", "t0": float, "t1": float }
+```
+
+`t0` and `t1` are **arc-length fractions** along the curve, from its `P0` (0.0) to its `P3` (1.0); they are **not** Bézier parameters. To find the point at fraction `t`, measure the curve's length and walk `t` of it from `P0`. `t0 > t1` means the part runs backwards, from `P3` towards `P0`. A reader **SHOULD** take the surface from the curve's owner and not from `surface`, which was found to name a missing surface in 192 of 23,887 parts.
+
+**Colors** are `[r, g, b, a]` in 0.0–1.0.
+
+**Transforms.** `transformNew` (buttons, buttonholes) and `transform` (zippers) are 11 numbers: a count, always `10`, then translation `x, y, z`, rotation quaternion `x, y, z, w`, and scale `x, y, z`. In the samples it is the identity for every buttonhole and zipper, and for 105 of 117 buttons.
+
+**Accessory assets.** Stitches, buttons, buttonholes, logos and zipper parts use a 3D model or texture from an accessory bundle ([section 8.1](#s8.1)). A UUID field such as `stitchUuid` names the `uuid` in the bundle's `asset.json`. The bundle is embedded only for some assets; built-in ones that ship with z-weave are often missing, and a reader **MUST** cope with that.
+
+<a id="s6.5-seams"></a>
+#### `objects.seams.<uuid>`
+
+A seam sews one path of curve parts (side 0) to another (side 1).
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `seam` | `SeamPart[2][][]` | — | Side 0 and side 1. Each side is a list of groups; each group is a list of parts. |
+| `angle` | float | `180.0` | Target angle between the two sewn pieces, degrees (0–360). `180` means the pieces lie flat. |
+| `bendStiffness` | float | auto | How strongly the angle is held (0–3000). A negative value, or a missing field, means z-weave picks it automatically. |
+| `distance` | float | `0.0` | Gap kept between the two sides after sewing, cm (0–20). |
+| `activationOrder` | int | `0` | When the seam starts pulling during simulation: at `activationOrder × objects.activationInterval` (`0.1` in most samples). |
+| `activeFrame` | int | `0` | *unknown*. `0` in every sample. |
+| `isTempSewing` | bool | `false` | A temporary seam. |
+| `hasNormalMap` | bool | `true` | Draw a seam groove with a normal map in 3D. |
+| `normalMapIntensity` | float | `1.0` | Groove depth, −1.0 to 1.0. |
+| `normalMapWidth` | float | `0.5` | Groove width, 0.0–2.0. |
+
+**How the two sides match.** For each side, join all its parts in order (group by group, part by part) into one path, and measure its total length. Points at the same fraction of the total length on the two sides are sewn together. Groups do not change the matching; a reader **MAY** flatten them. Parts shorter than 0.01 cm are skipped.
+
+<a id="s6.5-zippers"></a>
+#### `objects.zippers.<uuid>`
+
+A zipper is a seam with a zipper tape on each side and a slider ("handle").
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `seam` | `SeamPart[2][][]` | — | The two pattern edges, as in a seam. |
+| `width` | float | `0.5` | Tape width, cm. |
+| `zipperHandleAssetUuid` | UUID string | — | The slider model (accessory type `ZipperHandle`). |
+| `handlePosition` | float | `1.0` | Slider position along the zipper, 1–100. |
+| `handleRotationX`, `…Y`, `…Z` | float | `0.0` | Slider rotation, radians. |
+| `handleCollision` | bool | `false` | The slider collides with cloth. |
+| `transform` | float[11] | identity | Slider transform. See [common rules](#s6.5). |
+| `hasStopper` | bool | `false` | Has a stopper at the end. |
+| `stopperUuid` | UUID string | null | The stopper model (accessory type `ZipperStopper`). |
+| `reverseDirection` | bool | `false` | The zipper runs the other way. |
+| `switchHandleSide` | bool | `false` | The slider is on the other side. |
+| `tapeFabricPath` | string | — | Absolute path of the tape fabric **on the computer that saved the file**, e.g. `C:/Program Files/z-weave/media/accessories/zipperFabrics/ZIP_020`. A reader **MUST NOT** open it; use the tape's material instead (below). |
+| `baseColorHandle` | `[r, g, b, a]` | white | Slider color. |
+| `baseColorTape` | `[r, g, b, a]` | white | Tape color. |
+| `showIn3DView` | bool | `true` | |
+
+**Tapes.** Each tape is a cloth pattern of its own, with its own surface and material. The tape's surface has these fields:
+
+| `surfaces.<uuid>.…` | Description |
+|---|---|
+| `myZipper` | The zipper this tape belongs to. Null for ordinary surfaces. |
+| `isZipperFirstSide` | `true` for the tape on side 0. |
+| `zipperCurveUuidNear`, `zipperCurveUuidFar` | The tape's two long edges. |
+
+The tape's material is read like any other. Its texture paths may point to `accessories/zipperFabrics/<name>/…`, an accessory bundle ([section 8.1](#s8.1)), or to an ordinary fabric bundle.
+
+<a id="s6.5-stitches"></a>
+#### `objects.stitches.<uuid>`
+
+Topstitching: a repeated stitch texture drawn along curves of one surface.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `bezierCurves` | UUID string[] | — | The curves to stitch along, in order. Boundary or inner curves. |
+| `surfaceUuid` | UUID string | — | The surface the curves belong to. |
+| `patternUuid` | UUID string | null | The cloth pattern. Null in some files. |
+| `stitchUuid` | UUID string | — | The stitch asset (accessory type `Stitch`). |
+| `stitchThickness` | float | `0.05` | Stitch width across the curve, cm. |
+| `stitchUVScale` | float | `0.25` | Length of one stitch along the curve, cm. A curve 2 cm long with `0.2` gets 10 stitches. |
+| `offsetFromMesh` | float | `0.05` | Distance from the cloth surface, cm. |
+| `baseColor` | `[r, g, b, a]` | white | Thread color. |
+| `showIn3DView` | bool | `true` | |
+
+<a id="s6.5-inner-lines"></a>
+#### `objects.innerLineRenderers.<uuid>`
+
+Inner lines of a pattern that are drawn on the 3D garment.
+
+| Field | Type | Description |
+|---|---|---|
+| `bezierCurves` | UUID string[] | The curves to draw. |
+| `surfaceUuid` | UUID string | The surface the curves belong to. |
+| `patternUuid` | UUID string | The cloth pattern. |
+| `showIn3DView` | bool | Only in older files. Readers **SHOULD** ignore it. |
+
+<a id="s6.5-buttons"></a>
+#### `objects.buttons.<uuid>`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `vertexUuid` | UUID string | — | Where the button sits. |
+| `buttonType` | string | — | The model, as `<bundle name>/<OBJ file>`, e.g. `BTN_003/BTN_003.obj`. Look for the bundle `accessories/buttons/<bundle name>`, or under `accessories_custom/` if `isCustom`. |
+| `isCustom` | bool | `false` | The model is the user's own. |
+| `type` | int | `0` | `0` in every sample. |
+| `isFront` | bool | `true` | On the front side of the pattern. |
+| `distanceFromMesh` | float | `0.2` | Distance from the cloth, cm (−10 to 10). |
+| `rotation` | `[x, y, z]` | `[0, 0, 0]` | Rotation, radians. |
+| `offsetX`, `offsetY` | float | `0.0` | `0.0` in every sample. |
+| `transformNew` | float[11] | identity | Local transform. See [common rules](#s6.5). |
+| `isMetal` | bool | `false` | Render as metal. |
+| `showIn3DView` | bool | `true` | |
+| `rigid` | bool | `false` | Simulate the button as a physical body ("physics button"). |
+| `collision` | bool | `false` | The button collides with cloth. |
+| `weight` | float | `0.1` | Physics: mass. |
+| `anchorRatio` | float | `0.5` | Physics: 0.0–1.0. |
+| `stiffness`, `damping` | float | `10000.0`, `1.0` | Physics: how the button is held to the cloth. |
+| `angularStiffness`, `angularDamping` | float | `100.0`, `10.0` | Physics: how its rotation is held. |
+
+<a id="s6.5-buttonholes"></a>
+#### `objects.buttonholes.<uuid>`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `vertexUuid` | UUID string | — | Where the buttonhole sits. |
+| `patternUuid` | UUID string | — | The cloth pattern. |
+| `buttonholeAssetUuid` | UUID string | — | The buttonhole texture (accessory type `ButtonHole`). |
+| `width` | float | `1.6` | Width, cm. |
+| `height` | float | `width × textureRatio` | Height, cm. |
+| `textureRatio` | float | `0.25` | `height / width`. |
+| `angle` | float | `0.0` | Rotation, degrees. |
+| `buttonholePosition` | float | `5.0` | Where along the hole the button sits, 0–10. |
+| `baseColor` | `[r, g, b, a]` | white | |
+| `isFront` | bool | `true` | On the front side of the pattern. |
+| `isCustom`, `isMetal` | bool | `false` | |
+| `offsetX`, `offsetY` | float | `0.0` | `0.0` in every sample. |
+| `transformNew` | float[11] | identity | Local transform. See [common rules](#s6.5). |
+| `showIn3DView` | bool | `true` | |
+
+<a id="s6.5-button-connections"></a>
+#### `objects.buttonConnections.<uuid>`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `buttonUuid` | UUID string | — | Key into `objects.buttons`. |
+| `holeUuid` | UUID string | — | Key into `objects.buttonholes`. |
+| `activationType` | int | `0` | `0` = activation order is chosen automatically, `1` = `activationOrder` is used. Only in newer files. |
+| `activationOrder` | int | `0` | As for seams. Only in newer files. |
+
+<a id="s6.5-logos"></a>
+#### `objects.logos.<uuid>`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `vertexUuid` | UUID string | — | Where the logo sits. |
+| `patternUuid` | UUID string | — | The cloth pattern. |
+| `logoAssetUuid` | UUID string | — | The logo artwork (accessory type `Logo`). |
+| `width`, `height` | float | `0.0` | Size, cm. |
+| `textureRatio` | float | `0.0` | `height / width` of the artwork. |
+| `keepRatio` | bool | `true` | Keep `textureRatio` when resizing. |
+| `angle` | float | `0.0` | Rotation, degrees. |
+| `offsetFromMesh` | float | `0.02` | Distance from the cloth, cm. Missing in older files. |
+| `shareOnSeam` | bool | `false` | The logo continues across a seam onto the next pattern ("across pattern"). |
+| `parentUuid` | UUID string | null | *unknown*. Names a missing object in the 2 samples where it is set. |
+| `isMetal` | bool | `false` | |
+| `showIn3DView` | bool | `true` | |
+
+<a id="s6.5-pins"></a>
+#### `objects.pins.<uuid>`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `uuidVertex` | UUID string | — | The pinned point. |
+| `enable` | bool | `true` | |
+| `showIn3DView` | bool | `true` | |
+| `currentPosition` | `[x, y, z]` | `[0, 0, 0]` | *unknown*. Zero in every sample. |
+
+<a id="s6.5-tacks"></a>
+#### `objects.tacks.<uuid>`
+
+A tack is a spring between two ends. Each end is either a pattern point or a point on the avatar.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `uuidVertices0`, `uuidVertices1` | UUID string | — | The two ends' vertices. |
+| `mnnqTriIndices` | `int[2]` | `[-1, -1]` | Per end: `-1` if the end is on a pattern; otherwise the index of the avatar triangle the end is on. |
+| `meshPartIndex` | int | `0` | Which avatar mesh part the triangle index counts in. |
+| `mnnqUVPos` | `[u, v]` | unset | Barycentric position in that triangle: weights `u`, `v` and `1 − u − v` for its three corners. `3.4028235e38` (float max) means unset. |
+| `length` | float | `0.0` | Target distance between the ends, cm (0–100). |
+| `strength` | float | `0.5` | 0.0 (no effect) to 1.0 (full strength). |
+| `enable` | bool | `true` | |
+| `fixed` | bool | `false` | "Hold position". |
+| `useNormalKinematic` | bool | `false` | "Align perpendicular". |
+| `useNormalDynamic` | bool | `false` | *unknown*. |
+| `showIn3DView` | bool | `true` | |
+| `initialDirectionSet`, `initialDirection`, `initialDynamicTargetNormal`, `initialBasis` (3×3), `initialDynamicRotationOffset` (quaternion), `springIndex` | | | Simulation state. Readers **MAY** ignore them. |
+
+A pattern end's vertex is listed in its surface's `pinPoints`. An avatar end's vertex exists in `objects.vertices` but belongs to no surface; use the triangle instead.
+
+<a id="s6.5-notches"></a>
+#### `objects.notches.<uuid>`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `uuidVertex` | UUID string | — | The notch point, on a pattern edge. |
+| `position` | `[x, y]` | — | A copy of the vertex position. It is out of date in 40 of 153 samples; a reader **SHOULD** use the vertex. |
+| `angle` | float | `0.0` | Direction, degrees. |
+| `width` | float | `0.0` | cm. |
+| `height` | float | `0.4` | Depth, cm. |
+| `layer` | int | — | *unknown*. `4` in every sample. |
+
+<a id="s6.5-groups"></a>
+#### `objects.groups.<uuid>` (*traced*)
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `name` | string | `""` | |
+| `simulationStage` | int | `0` | *unknown*. |
+| `surfaces` | UUID string[] | — | The surfaces in the group. |
+
+<a id="s6.5-guidelines"></a>
+#### `objects.guidelines.<uuid>` (*traced*)
+
+| Field | Type | Description |
+|---|---|---|
+| `type` | int | `0` = horizontal, `1` = vertical, `2` = through two points. |
+| `position` | `[x, y]` | A point on the line, board coordinates. |
+| `position2` | `[x, y]` | The second point, for type `2`. |
+
+#### Older files (*traced*)
+
+- Before file version 1.21, a seam or zipper stores its parts as flat keys instead of `seam`: `partNum[i]` parts on side `i`, each with `curve[i][k]`, `surface[i][k]`, `t[i][k][0]` and `t[i][k][1]`. Treat them as one group per side.
+- Before file version 1.8, the `pins` map holds what are now tacks, and there is no `tacks` map.
+- A button without `rotation` has `angle` in degrees instead; its rotation is `[0, −angle in radians, 0]`.
+- A button, buttonhole or logo without `vertexUuid` (or with a null one) stores its position as a 2D point in `insertPoint` (logos: `vertices`, then `insertPoint`).
+- A button or buttonhole without `transformNew` has an older `transform` layout, not described here.
 
 <a id="s7"></a>
 ## 7. `drapingBoard/<a>_<b>/simWorldData`
@@ -691,7 +966,7 @@ Neither of the two keys below finds every bundle, so a reader **SHOULD** try bot
 
 The bundle may also be missing entirely: the material then names a fabric that z-weave did not save (in the samples, built-in library fabrics with `isCustom: false` and fabrics whose bundle was dropped). A reader **MUST** fall back to the flat `basecolor` color.
 
-Materials whose texture paths start with `accessories/zipperFabrics/` are zipper tapes, not garment fabrics. Their bundles are under `accessories/` and are not described here.
+Materials whose texture paths start with `accessories/zipperFabrics/` are zipper tapes, not garment fabrics. Their bundles are accessory bundles ([section 8.1](#s8.1)).
 
 *Informative.* Of 1,020 textured garment materials in the samples, 961 are found by both keys, 36 only by UUID, 14 only by name, and 9 by neither.
 
@@ -709,6 +984,50 @@ Materials whose texture paths start with `accessories/zipperFabrics/` are zipper
 
 > [!NOTE]
 > **Implementation note.** Many materials (color variants, "Copy (1)" folders) point to the same fabric. Deduplicate embedded textures by the bundle's `asset.json` UUID, not by material UUID or file content. Doing it wrong was seen to grow one export from about 50 MB to 430 MB.
+
+<a id="s8.1"></a>
+### 8.1 Accessory bundles (*confirmed*)
+
+Stitches, buttons, buttonholes, logos and zipper parts ([section 6.5](#s6.5)) take their models and textures from accessory bundles. Like fabric bundles, each is a top-level entry that is **itself a ZIP archive**.
+
+```
+accessories/<kind>/<name>           built-in asset
+accessories_custom/<kind>/<name>    the user's own asset
+accessories_infile/<kind>/<name>    asset stored inside the design
+```
+
+Built-in stitch bundles have one more folder level: `accessories/stitch/<n>/<name>`, e.g. `accessories/stitch/0/ST_ISO_101_1`.
+
+| `<kind>` | `asset.json` `type` | Used by | Content |
+|---|---|---|---|
+| `stitch` | `Stitch` | `stitches.stitchUuid` | Stitch textures: color, alpha, bump, normal |
+| `buttons` | `Button` | `buttons.buttonType` | OBJ model, MTL and textures |
+| `buttonholes` | `ButtonHole` | `buttonholes.buttonholeAssetUuid` | Buttonhole textures |
+| `logos` | `Logo` | `logos.logoAssetUuid` | Logo textures, sometimes a `.u3m` |
+| `zipperHandles` | `ZipperHandle` | `zippers.zipperHandleAssetUuid` | OBJ model, MTL and textures |
+| `zipperStoppers` | `ZipperStopper` | `zippers.stopperUuid` | OBJ model, MTL and textures |
+| `zipperFabrics` | `ZipperFabric` | Zipper tape materials | `.u3m` and `textures/*`, as in a fabric bundle |
+
+Every bundle has an `asset.json`:
+
+```json
+{
+  "displayName": "PUL_P_003",
+  "filePath": "PUL_P_003.obj",
+  "icon": "icon.png",
+  "name": "PUL_P_003",
+  "preview": "icon.png",
+  "type": "ZipperHandle",
+  "uuid": "87418610822700/1200000",
+  "isMetal": false
+}
+```
+
+`uuid` is the key that design objects use. `filePath` names the model for model assets, and is the base name of the textures for texture assets. `isMetal` is missing from some bundles. `icon` and `preview` are thumbnails.
+
+A reader **SHOULD** find a bundle by opening every accessory bundle once and matching `uuid`; buttons are the exception and are found by name ([section 6.5](#s6.5-buttons)). Many referenced assets are not embedded (see [Common rules](#s6.5)); a reader **MUST** then skip the object or draw a placeholder.
+
+*Informative.* In the samples, all stitch, buttonhole and zipper part references with an asset UUID are embedded, 9 of 11 logo references are, and 116 of 117 buttons are.
 
 <a id="s9"></a>
 ## 9. Avatar asset bundles
@@ -945,7 +1264,7 @@ Both factors **MUST** be written explicitly: glTF defaults them to `1.0` (fully 
 
 - `initState` and `grading.json` entries
 - `drapingItemHeader`: `JointParams`, `sceneMode` values, `tempSewingIdxSet` meaning
-- `scene.zls`: back materials, seams, buttons, zippers, and other `objects` maps
+- `scene.zls`: back materials; `objects` maps other than those in sections 6.1–6.5
 - `simWorldData`: everything after the draped positions; the layout for `simVersion < 1.30`; how the axes of a cloth's `uvs` relate to the pattern board ([Figure 8](#s7.5))
 - Avatar bundles: blend shapes, accessories (OBJ), body presets (`.zbp`), poses (`.zpose`), locators, markers, measurements, mouth
 - Skinning data in `mesh.zmesh` (bone influences, bone hierarchy)
