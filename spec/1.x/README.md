@@ -35,6 +35,8 @@ The `.zls` file format written by z-weave.
   - [8.1 Accessory bundles](#s8.1)
 - [9. Avatar asset bundles](#s9)
   - [9.1 Rigid avatar parts](#s9.1)
+  - [9.2 Pose bundles](#s9.2)
+  - [9.3 Body preset bundles](#s9.3)
 - [10. mesh.zmesh](#s10)
 - [11. Fabric Placer UV transform](#s11)
 - [12. Normals and tangents](#s12)
@@ -172,8 +174,8 @@ z-weave writes the archive with the Store method (no compression), but a reader 
 | `drapingBoard/<a>_<b>/grading.json` | — | *unknown* |
 | `fabric_custom/<name>`<br>`fabric_preset/<name>` | [8](#s8) | Nested ZIP. Present only if a material references it. |
 | `advance_avatar_custom/<a>_<b>` | [9](#s9) | Nested ZIP. Present only if a Zeta avatar is referenced. |
-| `pose/<a>_<b>` | — | *unknown*. Nested ZIP: custom avatar pose. |
-| `body_preset/<a>_<b>` | — | *unknown*. Nested ZIP: custom avatar body preset. |
+| `pose/<a>_<b>` | [9.2](#s9.2) | Nested ZIP: avatar pose. |
+| `body_preset/<a>_<b>` | [9.3](#s9.3) | Nested ZIP: avatar body preset. |
 | `avatar_textures/<a>_<b>` | — | *unknown*. Nested ZIP: custom avatar textures. |
 | `accessories/…`<br>`accessories_custom/…`<br>`accessories_infile/…` | [8.1](#s8.1) | Nested ZIP. Buttons, zipper parts, logos, stitches. |
 | `grading.json` | — | *unknown* |
@@ -250,8 +252,8 @@ Per-item binary record. A primitive is written as its raw bytes; a variable-leng
 | `float` | `avatarTick` | *traced* | |
 | `float` | `avatarCurAniTime` | *traced* | |
 | `bool` | `isAvatarAnimationStartPose` | *confirmed* | **File version 1.84 and later only.** |
-| `float` | `poseAdjustParam` | *traced* | Only if `isAvatarAnimationStartPose`. Blend factor, 0.0–1.0. |
-| `JointParams` | `avatarAnimationStartPose` | *unknown* | Only if `isAvatarAnimationStartPose`. |
+| `float` | `poseAdjustParam` | *traced* | Only if `isAvatarAnimationStartPose`. Where the draping animation stands between the start and end pose, 0.0–1.0 ([section 6.3](#s6.3)). |
+| `JointAxis[55][3]` | `avatarAnimationStartPose` | *traced* | Only if `isAvatarAnimationStartPose`. 1,980 bytes: the 54 joints of a pose plus the root joint ([section 9.2](#s9.2)). No sample has it. |
 | `int32` × 4 | `imageWidth`, `imageHeight`, `imageBytesPerChannel`, `imageNumChannels` | *traced* | Thumbnail dimensions. |
 | `bool` | `imageIsCompressed` | *confirmed* | `true`: `imageData` is a complete JPEG or PNG file. |
 | `int32` | `imageDataSize` | *confirmed* | |
@@ -378,6 +380,24 @@ One avatar. The key matches the avatar body's `uuid` in `simWorldData` ([section
 > [!WARNING]
 > **Misspelled key.** The key is `meterialColor`, not `materialColor`. The typo is part of the format: readers **MUST** look up `meterialColor`, and writers **MUST** write it with this spelling.
 
+**Zeta avatar pose and body shape.** Zeta avatars (`subType == 1`) also have:
+
+| Field | Type | Description |
+|---|---|---|
+| `initialPoseUuid` | UUID string | Start pose: the pose the avatar has before draping, a pose bundle ([section 9.2](#s9.2)). |
+| `endPoseUuid` | UUID string | End pose: the pose the avatar moves to while the garment drapes. Null in 18 of 120 Zeta mannequins in the samples. |
+| `bodyPresetUuid` | UUID string | The body preset bundle the shape started from ([section 9.3](#s9.3)). Missing or null in 35 of 120. |
+| `bodyParams` | float[30] | A count (`29`), then the [body parameters](#s9.3-params) in order. |
+| `measurementRealValues` | float[26] | A count (`25`), then the [measurements](#s9.3-measures) of the current body, cm. |
+| `measurementExpectedValues` | float[26] | A count (`25`), then the measurements the user asked for, cm. |
+| `measurementLockValues` | float[26] | A count (`25`), then `1.0` where the matching measurement is locked, else `0.0`. |
+
+When a pose UUID is null, z-weave uses the built-in pose of that body type whose name contains `pose_A` (start) or `pose_I` (end). Such poses ship with z-weave and with the avatar bundle (`default_pose/`, [section 9](#s9)).
+
+**Draping animation.** While the garment drapes, each bone's rotation moves from the start pose to the end pose by quaternion spherical interpolation (slerp), with a factor that grows from 0 to 1 and then stays at 1. The draped avatar in `simWorldData` is the result, so a reader that only draws the file does not need to repeat this. A draping item may replace the start pose with its own ([section 5](#s5), `avatarAnimationStartPose`).
+
+Files older than version 1.34 name poses by `initialPoseName` and `endPoseName` (the pose's `displayName`) instead of UUIDs.
+
 <a id="s6.4"></a>
 ### 6.4 2D pattern geometry (*traced*)
 
@@ -424,7 +444,7 @@ out.y = lx*s + ly*c + rotationCenter.y + translateY
 | Field | Type | Description |
 |---|---|---|
 | `curves` | UUID string[] | Ordered chain of keys into `objects.bezierCurves`, forming one closed outline. |
-| `boundaryType` | int (bitmask) | `1` = outer outline, `4` = hole. Other bits (sew line, grain line, seam allowance) exist; their values are *unknown*. One curve may carry several roles. |
+| `boundaryType` | int (bitmask) | `1` = outer outline, `2` = inner line, `4` = hole, `8` = sew line, `16` = grain line, `32` = seam allowance. One curve may carry several roles. |
 
 Samples store each chain head to tail, but a reader **SHOULD** orient each curve so its start point is the endpoint (`P0` or `P3`) nearest the previous curve's end point.
 
@@ -505,7 +525,7 @@ A seam sews one path of curve parts (side 0) to another (side 1).
 | `bendStiffness` | float | auto | How strongly the angle is held (0–3000). A negative value, or a missing field, means z-weave picks it automatically. |
 | `distance` | float | `0.0` | Gap kept between the two sides after sewing, cm (0–20). |
 | `activationOrder` | int | `0` | When the seam starts pulling during simulation: at `activationOrder × objects.activationInterval` (`0.1` in most samples). |
-| `activeFrame` | int | `0` | *unknown*. `0` in every sample. |
+| `activeFrame` | int | `0` | Legacy. Before file version 1.4 it held the activation order; z-weave then reads it as `activationOrder`. Readers **SHOULD** ignore it in newer files. |
 | `isTempSewing` | bool | `false` | A temporary seam. |
 | `hasNormalMap` | bool | `true` | Draw a seam groove with a normal map in 3D. |
 | `normalMapIntensity` | float | `1.0` | Groove depth, −1.0 to 1.0. |
@@ -583,7 +603,7 @@ Inner lines of a pattern that are drawn on the 3D garment.
 | `vertexUuid` | UUID string | — | Where the button sits. |
 | `buttonType` | string | — | The model, as `<bundle name>/<OBJ file>`, e.g. `BTN_003/BTN_003.obj`. Look for the bundle `accessories/buttons/<bundle name>`, or under `accessories_custom/` if `isCustom`. |
 | `isCustom` | bool | `false` | The model is the user's own. |
-| `type` | int | `0` | `0` in every sample. |
+| `type` | int | `0` | `0` = button. (`1` = hole exists but is not used for buttons.) |
 | `isFront` | bool | `true` | On the front side of the pattern. |
 | `distanceFromMesh` | float | `0.2` | Distance from the cloth, cm (−10 to 10). |
 | `rotation` | `[x, y, z]` | `[0, 0, 0]` | Rotation, radians. |
@@ -642,7 +662,7 @@ Inner lines of a pattern that are drawn on the 3D garment.
 | `angle` | float | `0.0` | Rotation, degrees. |
 | `offsetFromMesh` | float | `0.02` | Distance from the cloth, cm. Missing in older files. |
 | `shareOnSeam` | bool | `false` | The logo continues across a seam onto the next pattern ("across pattern"). |
-| `parentUuid` | UUID string | null | *unknown*. Names a missing object in the 2 samples where it is set. |
+| `parentUuid` | UUID string | null | With `shareOnSeam`, one logo is split into one entry per pattern it crosses. The first entry has a null `parentUuid`; the others name it. It names a missing logo in the 2 samples where it is set. |
 | `isMetal` | bool | `false` | |
 | `showIn3DView` | bool | `true` | |
 
@@ -654,7 +674,7 @@ Inner lines of a pattern that are drawn on the 3D garment.
 | `uuidVertex` | UUID string | — | The pinned point. |
 | `enable` | bool | `true` | |
 | `showIn3DView` | bool | `true` | |
-| `currentPosition` | `[x, y, z]` | `[0, 0, 0]` | *unknown*. Zero in every sample. |
+| `currentPosition` | `[x, y, z]` | `[0, 0, 0]` | Target 3D position of the pinned point in simulation. z-weave never sets it, so it is always zero. |
 
 <a id="s6.5-tacks"></a>
 #### `objects.tacks.<uuid>`
@@ -671,8 +691,7 @@ A tack is a spring between two ends. Each end is either a pattern point or a poi
 | `strength` | float | `0.5` | 0.0 (no effect) to 1.0 (full strength). |
 | `enable` | bool | `true` | |
 | `fixed` | bool | `false` | "Hold position". |
-| `useNormalKinematic` | bool | `false` | "Align perpendicular". |
-| `useNormalDynamic` | bool | `false` | *unknown*. |
+| `useNormalKinematic`, `useNormalDynamic` | bool | `false` | "Align perpendicular": keep the tack perpendicular to the surface. z-weave sets both together, and turning it on also sets `fixed`. |
 | `showIn3DView` | bool | `true` | |
 | `initialDirectionSet`, `initialDirection`, `initialDynamicTargetNormal`, `initialBasis` (3×3), `initialDynamicRotationOffset` (quaternion), `springIndex` | | | Simulation state. Readers **MAY** ignore them. |
 
@@ -688,7 +707,7 @@ A pattern end's vertex is listed in its surface's `pinPoints`. An avatar end's v
 | `angle` | float | `0.0` | Direction, degrees. |
 | `width` | float | `0.0` | cm. |
 | `height` | float | `0.4` | Depth, cm. |
-| `layer` | int | — | *unknown*. `4` in every sample. |
+| `layer` | int | `4` | ASTM/AAMA DXF layer code: `4` = notch, `13` = drill hole. `4` in every sample. |
 
 <a id="s6.5-groups"></a>
 #### `objects.groups.<uuid>` (*traced*)
@@ -696,7 +715,7 @@ A pattern end's vertex is listed in its surface's `pinPoints`. An avatar end's v
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `name` | string | `""` | |
-| `simulationStage` | int | `0` | *unknown*. |
+| `simulationStage` | int | `0` | Stored but not used by z-weave. |
 | `surfaces` | UUID string[] | — | The surfaces in the group. |
 
 <a id="s6.5-guidelines"></a>
@@ -1047,8 +1066,8 @@ A reader **SHOULD** find a bundle by opening every accessory bundle once and mat
 | `texture/eyelashes_*_alp.png` | *confirmed* | Eyelash alpha mask. |
 | `blendshape/fatness_{min,max}[_flat_foot].zmesh` | *unknown* | Body shape morph targets. |
 | `accessory/hair/<style>/<style>.obj`, `accessory/shoes/*.obj`, `sock/*.obj`, `underwear_*/*.obj` | *unknown* | Wavefront OBJ files with textures. |
-| `default_body_preset/*/{asset.json, icon.png, *.zbp}` | *unknown* | |
-| `default_pose/*/{asset.json, pose.PNG, pose.zpose}` | *unknown* | |
+| `default_body_preset/*/{asset.json, icon.png, *.zbp}` | *confirmed* | Body presets ([section 9.3](#s9.3)). |
+| `default_pose/*/{asset.json, pose.PNG, pose.zpose}` | *confirmed* | Poses ([section 9.2](#s9.2)). |
 | `locator.zloc`, `marker.zmark`, `measure.zmeas` | *unknown* | |
 | `texture/icon/*.png` | — | UI icons. |
 
@@ -1076,6 +1095,125 @@ This project approximates it:
 3. Apply that transform to each eye part's rest positions from its own `.zmesh`.
 
 *Informative.* Compared with z-weave's own export, the error is about 0.02–0.15 units (0.2–1.5 mm on a ~200 cm figure).
+
+<a id="s9.2"></a>
+### 9.2 Pose bundles (*confirmed*)
+
+`pose/<a>_<b>`, where `<a>_<b>` is the pose's UUID in path form. It is **itself a ZIP archive**. A file holds one for each pose that a Zeta avatar uses ([section 6.3](#s6.3): `initialPoseUuid`, `endPoseUuid`), and sometimes others.
+
+A reader does not need poses to draw the avatar: its posed geometry is already in `simWorldData` ([section 9.1](#s9.1)). Poses matter only to re-pose the avatar.
+
+| Entry | Description |
+|---|---|
+| `asset.json` | `{"type": "Pose", "uuid": "<a>/<b>", "displayName": "Pose_A", "name": "man_pose_A", "filePath": "pose.zpose", "isCustom": false, "icon": "pose.png", "preview": "pose.png"}` |
+| `<filePath>` | The pose, usually `pose.zpose`. Its name comes from `asset.json` `filePath`. |
+| `pose.PNG` or `pose.png` | Thumbnail. The case of the name may differ from `icon`; match it without case. |
+
+*Informative.* 67 of 73 pose bundles in the samples have this content. The other 6 are empty ZIP archives; no avatar refers to them. The avatar bundle's `default_pose/<name>/` folders ([section 9](#s9)) have the same three files.
+
+#### `.zpose`
+
+Binary, little-endian. A string is an `int64` byte count followed by UTF-8 bytes, without a terminator.
+
+| Type | Name | Status | Description |
+|---|---|---|---|
+| string | `name` | *confirmed* | Pose name when it was exported, e.g. `Pose_A Copy (1)`. May differ from `asset.json` `displayName`; use the latter for display. |
+| `JointAxis[54][3]` | `joints` | *confirmed* | Rotation of each joint, in the order of the table below. |
+| `int64` | `boneNameCount` | *confirmed* | Always `54`. |
+| string × `boneNameCount` | `boneNames` | *confirmed* | Skeleton bone name of each joint, same order as `joints`. |
+| `uint32` | `signature` | *traced* | `0x504F5345` (bytes `45 53 4F 50`). Version 1 only. |
+| `uint32` | `version` | *traced* | `1`. Version 1 only. |
+| `JointAxis[3]` | `root` | *traced* | Rotation of the root joint. Version 1 only. |
+| `float[3]` | `rootPosition` | *traced* | Always zero; not used. Version 1 only. |
+
+The file ends after `boneNames` in the oldest layout, which is the one every sample uses. If at least 8 more bytes follow, they are the version 1 fields. In the old layout, the root rotation is zero.
+
+```
+JointAxis {           // 12 bytes
+  int32 axis;         // 0 = X, 1 = Y, 2 = Z
+  float degrees;      // rotation around that axis
+  int32 boneIndex;    // bone index in the avatar's skeleton
+}
+```
+
+Each joint has three `JointAxis` records, one per axis, in X, Y, Z order (checked on every sample). The three angles are Euler angles in degrees, relative to the avatar's rest pose, around the bone's local axes. Build each joint's rotation as R = Rz · Ry · Rx (X is applied first). `boneIndex` is the same in all three records. It is valid only for the skeleton the pose was saved with: a reader **SHOULD** find bones by `boneNames` instead.
+
+Joint order, with the bone names found in every sample:
+
+| # | Joint | Bone | # | Joint | Bone |
+|---|---|---|---|---|---|
+| 0 | Head | `head` | 12 | Right shoulder | `upperarm_r` |
+| 1 | Mid neck | `neck_02` | 13 | Right elbow | `lowerarm_r` |
+| 2 | Neck base | `neck_01` | 14 | Right wrist | `hand_r` |
+| 3 | Spine 3 | `spine_03` | 15 | Left hip | `thigh_l` |
+| 4 | Spine 2 | `spine_02` | 16 | Left knee | `calf_l` |
+| 5 | Spine 1 | `spine_01` | 17 | Left ankle | `foot_l` |
+| 6 | Spine 0 | `spine_00` | 18 | Left toe | `ball_l` |
+| 7 | Left clavicle | `clavicle_l` | 19 | Right hip | `thigh_r` |
+| 8 | Left shoulder | `upperarm_l` | 20 | Right knee | `calf_r` |
+| 9 | Left elbow | `lowerarm_l` | 21 | Right ankle | `foot_r` |
+| 10 | Left wrist | `hand_l` | 22 | Right toe | `ball_r` |
+| 11 | Right clavicle | `clavicle_r` | 23 | Whole body (pelvis) | `pelvis` |
+
+Joints 24–38 are the left fingers and 39–53 the right fingers: thumb, index, middle, ring and pinky, three joints each, e.g. `thumb_01_l`, `thumb_02_l`, `thumb_03_l`, `index_01_l`, …, `pinky_03_r`. The root joint, where present, is joint 54, bone `root`.
+
+<a id="s9.3"></a>
+### 9.3 Body preset bundles (*confirmed*)
+
+`body_preset/<a>_<b>`, where `<a>_<b>` is the preset's UUID in path form. It is **itself a ZIP archive**. A file holds one when a Zeta avatar's `bodyPresetUuid` ([section 6.3](#s6.3)) is set.
+
+A preset is the body shape the user started from. The avatar's current shape is stored in the mannequin itself (`bodyParams` and the measurement arrays), so a reader does not need the preset to know it.
+
+| Entry | Description |
+|---|---|
+| `asset.json` | `{"type": "BodyPreset", "uuid": "<a>/<b>", "displayName": "Basic", "name": "man_basic", "filePath": "preset.zbp", "isCustom": false, "icon": "icon.png", "preview": "icon.png"}` |
+| `<filePath>` | The preset, usually `preset.zbp`. |
+| `icon.png` | Thumbnail. |
+
+The avatar bundle's `default_body_preset/<name>/` folders ([section 9](#s9)) have the same three files.
+
+#### `.zbp`
+
+UTF-8 JSON:
+
+```json
+{
+  "version": 1,
+  "avatar type": "Man",
+  "avatar uuid": "713195054928900/1000000",
+  "params": { "fatness": 0.5, "height": 0.5, ... },
+  "real values": { "WaistCircum": 77.763, "MidNeck": 34.841, ... },
+  "epected values": [ { "WaistCircum": 77.763, "isLock": false }, ... ]
+}
+```
+
+| Key | Description |
+|---|---|
+| `version` | `1` in every sample. |
+| `avatar type` | `Man` or `Woman` in the samples. Also valid: `Boy`, `Girl`, `Unisex`, `Infant`, `Newborn` (*traced*). |
+| `avatar uuid` | The avatar asset this preset is for. |
+| `params` | The 29 body parameters, by name. See [Body parameters](#s9.3-params). |
+| `real values` | The 25 measurements of the resulting body, by name, cm. See [Measurements](#s9.3-measures). |
+| `epected values` | The 25 measurements the user asked for. A list of objects, each with one measurement name and `isLock`. |
+
+> [!WARNING]
+> **Misspelled key.** The key is `epected values`, not `expected values`. Keys contain spaces.
+
+<a id="s9.3-params"></a>
+#### Body parameters
+
+Each is a number, `0.5` for the base body. In `.zbp` they are keyed by name. In `objects.mannequins.<uuid>.bodyParams` they are an array in this order.
+
+`fatness`, `height`, `shoulder`, `arm_length`, `belly`, `high_hip`, `low_hip`, `neck`, `shoulder_height`, `chest`, `pelvis`, `bust_size`, `bust_depth`, `thigh`, `calf`, `bicep`, `knee_height`, `wrist`, `upper_arm_length`, `bustpoint_to_bustpoint`, `head`, `under_bust`, `ankle`, `mid_neck`, `bust_height`, `waist_height`, `hip_height`, `backneck_height`, `crotch`
+
+<a id="s9.3-measures"></a>
+#### Measurements
+
+Lengths in cm. In `.zbp` they are keyed by name. In the mannequin's measurement arrays they are in this order.
+
+`WaistCircum`, `MidNeck`, `NeckBase`, `ChestCircum`, `HipCircum`, `BeltCircum`, `ArmLength`, `ShoulderBreadth`, `CrotchHeight`, `Underbust`, `APEX`, `BTOB`, `Head`, `UpperArmLength`, `Bicep`, `Wrist`, `Thigh`, `Calf`, `Ankle`, `BustHeight`, `WaistHeight`, `HipHeight`, `KneeHeight`, `BackNeckHeight`, `Height`
+
+`BTOB` is bust point to bust point; `Height` is stature. Bust measurements are `0.0` in the male samples.
 
 <a id="s10"></a>
 ## 10. `mesh.zmesh` (*confirmed*)
@@ -1263,8 +1401,8 @@ Both factors **MUST** be written explicitly: glTF defaults them to `1.0` (fully 
 ## Appendix B. Not covered
 
 - `initState` and `grading.json` entries
-- `drapingItemHeader`: `JointParams`, `sceneMode` values, `tempSewingIdxSet` meaning
+- `drapingItemHeader`: `sceneMode` values, `tempSewingIdxSet` meaning
 - `scene.zls`: back materials; `objects` maps other than those in sections 6.1–6.5
 - `simWorldData`: everything after the draped positions; the layout for `simVersion < 1.30`; how the axes of a cloth's `uvs` relate to the pattern board ([Figure 8](#s7.5))
-- Avatar bundles: blend shapes, accessories (OBJ), body presets (`.zbp`), poses (`.zpose`), locators, markers, measurements, mouth
+- Avatar bundles: blend shapes, accessories (OBJ), locators, markers, measurements, mouth
 - Skinning data in `mesh.zmesh` (bone influences, bone hierarchy)
