@@ -33,6 +33,7 @@ The `.zls` file format written by z-weave.
   - [7.4 Object classification](#s7.4)
   - [7.5 uvs are not texcoords](#s7.5)
   - [7.6 Quantizer](#s7.6)
+  - [7.7 Trailing parts](#s7.7)
 - [8. Fabric asset bundles](#s8)
   - [8.1 Accessory bundles](#s8.1)
 - [9. Avatar asset bundles](#s9)
@@ -51,6 +52,7 @@ The `.zls` file format written by z-weave.
   - [13.2 Avatar materials](#s13.2)
 - [A. Magic numbers](#appendix-a)
 - [B. Not covered](#appendix-b)
+- [C. Notes for writers](#appendix-c)
 
 [sample]: https://d3iunbgdtjpgwl.cloudfront.net/v1/20250404T051655_7VB4vbUxrq/garment/asset/M_Long%20sleeve%20t-shirt.zls
 
@@ -79,7 +81,7 @@ A marker on a section heading applies to the whole section unless a field says o
 <a id="conformance"></a>
 ### Conformance language
 
-The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT** and **MAY** are used as described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). They apply to readers; this document does not describe how to write `.zls` files.
+The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT** and **MAY** are used as described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). They apply to readers. This document does not specify how to write `.zls` files; [Appendix C](#appendix-c) only collects informative notes for writers.
 
 Text marked *informative* or placed in a note box explains the rules but adds none.
 
@@ -986,7 +988,7 @@ A distance the user measures. Null in every sample.
 
 The cloth simulator's state, serialized in a compact binary format. This is the **only** place a `.zls` file stores computed geometry: draped cloth and the posed avatar body.
 
-This section covers the data up to and including the draped vertex positions. Everything after that (velocities, frictions, masses, springs, sewing, collision contacts, frame/time) is not described.
+Sections [7.1](#s7.1)–[7.6](#s7.6) cover the data up to and including the draped vertex positions, which is all a reader needs. [Section 7.7](#s7.7) lists the parts after them (velocities, frictions, masses, rigid bodies, springs, sewing, frame/time) so that a reader can find the end of the blob.
 
 ![simWorldData layout](images/simworlddata-layout.svg)
 
@@ -1116,7 +1118,7 @@ then, for each meshInfo in the same order:
     int32      packedCount
     uint32     packed[packedCount]
 
-// velocities, frictions, masses, ... follow; not described
+// trailing parts follow, see 7.7
 ```
 
 For each mesh `m` and each `i` in `0 .. min(countVertices, packedCount) - 1`:
@@ -1174,6 +1176,8 @@ For a garment piece, `uvs` is a copy of each vertex's 2D rest-pose position in t
 
 For the avatar body, `uvCount` is usually `0`. Avatar texture coordinates come from `mesh.zmesh` ([section 10](#s10)).
 
+*Informative* (*traced*). z-weave also uses `uvs` as the common coordinate space when it rebuilds a garment piece's mesh: if the stored mesh does not match the mesh z-weave builds for the pattern, it interpolates the draped positions onto the new mesh by `uvs` (see [Appendix C](#appendix-c)).
+
 <a id="s7.6"></a>
 ### 7.6 Quantizer (*confirmed*)
 
@@ -1210,6 +1214,91 @@ value[k] = axes[k].multDequant * q[k] + axes[k].min
 ```
 
 *Informative.* With 11 bits, z gets only 10 bits (11 + 11 + 10 = 32). This is not a typo.
+
+<a id="s7.7"></a>
+### 7.7 Trailing parts (*traced*)
+
+What follows the draped positions ([section 7.3](#s7.3)), up to the end of the blob. A reader does not need any of it; this section lets a reader check that it reached the end. Traced from z-weave's reader (`zsSimWorldReaderCompactBinary`). Not checked against sample bytes; z-weave loads blobs written in this layout for `simVersion` 1.94 with every array in parts 3–5 empty.
+
+Every array here is `int32 count` followed by `count` elements (`Array<T>` below). For `simVersion < 1.37` an array also has `int32 capacity` and `bool ownsMemory` after the count; this section does not describe those versions further.
+
+```
+// 1. velocities: one record per meshInfo, same layout as the positions in 7.3
+//    (simVersion >= 1.67; for older versions see "Other versions" below)
+for each meshInfo:
+    Quantizer3 quantizer
+    int32      packedCount
+    uint32     packed[packedCount]
+
+// 2. per-vertex physics (N = sum of every cloth's vertexCount)
+Array<float>  staticFrictions                // if simVersion >= 1.63
+Array<float>  dynamicFrictions               // if simVersion >= 1.63
+Array<float>  inverseMasses
+
+// 3. rigid bodies (if simVersion >= 1.72); one element per rigid body
+Array<vec3>   ppreviousLinearVelocities
+Array<vec3>   previousLinearVelocities
+Array<vec3>   linearVelocities
+Array<vec3>   ppreviousAngularVelocities
+Array<vec3>   previousAngularVelocities
+Array<vec3>   angularVelocities
+Array<vec3>   previousPositions
+Array<vec3>   positions
+Array<vec3>   nextPositions
+Array<vec3>   restPositions
+Array<vec3>   auxPositions                   // if simVersion >= 1.94
+Array<vec3>   positionOffsets                // if simVersion >= 1.94
+Array<Quat>   previousOrientations
+Array<Quat>   orientations
+Array<Quat>   nextOrientations
+Array<Quat>   restOrientations
+Array<Quat>   auxOrientations                // if simVersion >= 1.94
+Array<float>  masses
+Array<Sym33>  inertiaTensors
+Array<Sym33>  shiftedInertiaTensors          // if simVersion >= 1.94
+Array<vec3>   connectingArms                 // if simVersion >= 1.94
+
+// 4. spring structure (layout for simVersion >= 1.70); element layouts not described
+Array<?>      internalConstraints
+Array<?>      internalBarycentricSprings
+Array<?>      externalBarycentricSprings
+Array<?>      fixedExternalBarycentricSprings         // if simVersion >= 1.52
+Array<?>      externalRigidDynamicBarycentricSprings  // if simVersion >= 1.71
+Array<?>      externalConstraints
+Array<?>      wireBendSprings
+Array<?>      wireAltitudeBendSprings                 // if simVersion >= 1.93
+Array<?>      wireAltitudeVolumeSprings               // if simVersion >= 1.93
+Array<?>      wireStretchSprings                      // if simVersion >= 1.93
+Array<?>      pointConstraints
+Array<?>      lineConstraints
+Array<?>      planeConstraints
+
+// 5. sewing
+Array<?>      sewingSprings                  // element layout not described
+Array<?>      sewingEdgePairs                // element layout not described
+MergeSets     sewingSetsAll
+MergeSets     sewingSetsCurrent
+
+<collision world>                            // if 1.60 <= simVersion <= 1.90; layout not described
+
+// 6. time
+int32         frame
+float         time                           // if simVersion >= 1.59
+
+Quat:      float x, y, z, w
+Sym33:     float e[8]                        // 2 rows of 4, as stored
+MergeSets:
+    Array<int32> mapNodeToSet
+    uint32       numElements
+    uint32       bucketSize
+    Array<int32> data
+    Array<int32> counts                      // simVersion >= 1.44; older files differ
+```
+
+After reading, z-weave copies `positions`, velocities and `inverseMasses` into its rebuilt simulation mesh for each of the N vertices, without a size check. A blob whose three arrays have fewer than N entries makes z-weave read out of bounds.
+
+> [!NOTE]
+> **Other versions.** For `simVersion < 1.67`, parts 1–2 differ (plain `Array<vec3>` velocities, extra per-vertex arrays) and are not described. Spring structures for `simVersion < 1.70` are not described. Because the collision world layout is not described, a reader cannot reach `frame` and `time` in files with `simVersion` 1.60–1.90, which includes the samples at 1.75, 1.85 and 1.89.
 
 <a id="s8"></a>
 ## 8. Fabric asset bundles (*confirmed*)
@@ -1647,6 +1736,25 @@ Both factors **MUST** be written explicitly: glTF defaults them to `1.0` (fully 
 ## Appendix B. Not covered
 
 - `grading.json` entries; the content of `initState` blobs
-- `simWorldData`: everything after the draped positions; the layout for `simVersion < 1.30`; how the axes of a cloth's `uvs` relate to the pattern board ([Figure 8](#s7.5))
+- `simWorldData`: element layouts of the spring and sewing arrays, the collision world (1.60–1.90) and the trailing parts for `simVersion < 1.67` ([section 7.7](#s7.7)); the layout for `simVersion < 1.30`; how the axes of a cloth's `uvs` relate to the pattern board ([Figure 8](#s7.5))
 - Avatar bundles: blend shapes, accessories (OBJ), locators, markers, measurements, mouth
 - Skinning data in `mesh.zmesh` (bone influences, bone hierarchy)
+
+<a id="appendix-c"></a>
+## Appendix C. Notes for writers (*informative*)
+
+This appendix adds no rules. It records what a program writing a draping item for z-weave needs, as found while converting garments from another tool. Each note says how it was checked: *source* = read in z-weave's source code; *loaded* = 14 converted files opened in z-weave, each item applied, the draped garment shown with no warning.
+
+**Simulation mode** (*loaded*). Set `sceneMode` to `1` ([section 5](#s5)). Applying the item then switches z-weave to simulation mode and shows the draped garment from `simWorldData`. `frameNo` `0` and an empty `tempSewingIdxSet` work.
+
+**Thumbnail** (*source*). z-weave does not apply an item whose `imageDataSize` is `0`.
+
+**`simWorldData` must run to the end** (*source*, *loaded*). Write every part of [section 7.7](#s7.7). `staticFrictions`, `dynamicFrictions` and `inverseMasses` need N entries each, and velocities one packed value per vertex (zero is fine). A blob that stops after the draped positions crashes z-weave when the item is applied.
+
+**What z-weave rebuilds** (*source*, *loaded*). Parts 3–5 of [section 7.7](#s7.7) may all be empty, with `frame` and `time` `0`. z-weave rebuilds the cloth springs from the mesh and the sewing from the seams in `scene.zls`. It also recomputes the per-vertex masses and frictions from the cloth pattern parameters; for reference, its inverse mass is `1 / Σ(density × area / 3)` over the triangles around the vertex (`density` from [section 6.1](#s6.1), area in cm²), or `300` when that sum is `0`.
+
+**The mesh need not be z-weave's** (*source*, *loaded*). A garment piece's mesh in `simWorldData` may differ from the mesh z-weave builds for that pattern. On loading, z-weave builds its own mesh for each piece whose vertex count does not match, and places it by interpolating the stored draped positions by `uvs` ([section 7.5](#s7.5)). So `uvs` must be the pattern's 2D coordinates in the same space as its curves.
+
+**Exception: pieces outside the simulation** (*source*, *loaded*). z-weave does not rebuild pieces whose `joinInSimulation` is `false` ([section 6.1](#s6.1)). If such a piece's vertex count differs from z-weave's own mesh, z-weave warns "This draping item has some mismatching vertices count" and resets the simulation. A writer that cannot reproduce z-weave's mesh should leave these pieces out.
+
+**`initState`** (*source*, *loaded*). Four empty maps (`int32 0` four times, [section 5.1](#s5.1)) work: z-weave then builds the meshes itself.
