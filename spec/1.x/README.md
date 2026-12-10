@@ -1218,7 +1218,7 @@ value[k] = axes[k].multDequant * q[k] + axes[k].min
 <a id="s7.7"></a>
 ### 7.7 Trailing parts (*traced*)
 
-What follows the draped positions ([section 7.3](#s7.3)), up to the end of the blob. A reader does not need any of it; this section lets a reader check that it reached the end. Traced from z-weave's reader (`zsSimWorldReaderCompactBinary`). Not checked against sample bytes; z-weave loads blobs written in this layout for `simVersion` 1.94 with every array in parts 3–5 empty.
+What follows the draped positions ([section 7.3](#s7.3)), up to the end of the blob. A reader does not need any of it; this section lets a reader check that it reached the end. Not checked against sample bytes; z-weave loads blobs written in this layout for `simVersion` 1.94 with every array in parts 3–5 empty.
 
 Every array here is `int32 count` followed by `count` elements (`Array<T>` below). For `simVersion < 1.37` an array also has `int32 capacity` and `bool ownsMemory` after the count; this section does not describe those versions further.
 
@@ -1743,18 +1743,18 @@ Both factors **MUST** be written explicitly: glTF defaults them to `1.0` (fully 
 <a id="appendix-c"></a>
 ## Appendix C. Notes for writers (*informative*)
 
-This appendix adds no rules. It records what a program writing a draping item for z-weave needs, as found while converting garments from another tool. Each note says how it was checked: *source* = read in z-weave's source code; *loaded* = 14 converted files opened in z-weave, each item applied, the draped garment shown with no warning.
+This appendix adds no rules. It records what a program writing a draping item for z-weave needs, as found while converting garments from another tool. Notes marked *loaded* were checked by opening 14 converted files in z-weave: each item applied, and the draped garment was shown with no warning.
 
 **Simulation mode** (*loaded*). Set `sceneMode` to `1` ([section 5](#s5)). Applying the item then switches z-weave to simulation mode and shows the draped garment from `simWorldData`. `frameNo` `0` and an empty `tempSewingIdxSet` work.
 
-**Thumbnail** (*source*). z-weave does not apply an item whose `imageDataSize` is `0`.
+**Thumbnail**. z-weave does not apply an item whose `imageDataSize` is `0`.
 
-**`simWorldData` must run to the end** (*source*, *loaded*). Write every part of [section 7.7](#s7.7). `staticFrictions`, `dynamicFrictions` and `inverseMasses` need N entries each, and velocities one packed value per vertex (zero is fine). A blob that stops after the draped positions crashes z-weave when the item is applied.
+**`simWorldData` must run to the end** (*loaded*). Write every part of [section 7.7](#s7.7). `staticFrictions`, `dynamicFrictions` and `inverseMasses` need N entries each, and velocities one packed value per vertex (zero is fine). A blob that stops after the draped positions crashes z-weave when the item is applied.
 
-**What z-weave rebuilds** (*source*, *loaded*). Parts 3–5 of [section 7.7](#s7.7) may all be empty, with `frame` and `time` `0`. z-weave rebuilds the cloth springs from the mesh and the sewing from the seams in `scene.zls`. It also recomputes the per-vertex masses and frictions from the cloth pattern parameters; for reference, its inverse mass is `1 / Σ(density × area / 3)` over the triangles around the vertex (`density` from [section 6.1](#s6.1), area in cm²), or `300` when that sum is `0`.
+**What z-weave rebuilds** (*loaded*). Parts 3–5 of [section 7.7](#s7.7) may all be empty, with `frame` and `time` `0`. z-weave rebuilds the cloth springs from the mesh and the sewing from the seams in `scene.zls`. It also recomputes the per-vertex masses and frictions from the cloth pattern parameters; for reference, its inverse mass is `1 / Σ(density × area / 3)` over the triangles around the vertex (`density` from [section 6.1](#s6.1), area in cm²), or `300` when that sum is `0`.
 
-**The mesh need not be z-weave's** (*source*, *loaded*). A garment piece's mesh in `simWorldData` may differ from the mesh z-weave builds for that pattern. On loading, z-weave builds its own mesh for each piece whose vertex count does not match, and places it by interpolating the stored draped positions by `uvs` ([section 7.5](#s7.5)). So `uvs` must be the pattern's 2D coordinates in the same space as its curves.
+**The mesh need not be z-weave's** (*loaded*). A garment piece's mesh in `simWorldData` may differ from the mesh z-weave builds for that pattern. On loading, z-weave builds its own mesh for each piece whose vertex count does not match, and places it by interpolating the stored draped positions by `uvs` ([section 7.5](#s7.5)). So `uvs` must be the pattern's 2D coordinates in the same space as its curves.
 
-**Exception: pieces outside the simulation** (*source*, *loaded*). z-weave does not rebuild pieces whose `joinInSimulation` is `false` ([section 6.1](#s6.1)). If such a piece's vertex count differs from z-weave's own mesh, z-weave warns "This draping item has some mismatching vertices count" and resets the simulation. A writer that cannot reproduce z-weave's mesh should leave these pieces out.
+**Exception: pieces outside the simulation** (*loaded*). z-weave does not rebuild pieces whose `joinInSimulation` is `false` ([section 6.1](#s6.1)). If such a piece's vertex count differs from z-weave's own mesh, z-weave warns "This draping item has some mismatching vertices count" and resets the simulation. A writer that cannot reproduce z-weave's mesh should leave these pieces out.
 
-**`initState`** (*source*, *loaded*). Four empty maps (`int32 0` four times, [section 5.1](#s5.1)) work: z-weave then builds the meshes itself.
+**`initState`** (*loaded*). Four empty maps (`int32 0` four times, [section 5.1](#s5.1)) work: z-weave then builds the meshes itself.
